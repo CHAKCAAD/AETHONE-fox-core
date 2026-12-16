@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Build libfoxcore.so for one Android ABI (Go -buildmode=c-shared + JNI shim).
+#
+#   scripts/build-android.sh <arm64-v8a|armeabi-v7a|x86_64> [version]
+#
+# Env:
+#   ANDROID_NDK_HOME  NDK root (CI pins r26d = 26.3.11579264)
+#   FOX_API           target API level (default 24 = AETHONE minSdk)
+#   FOX_CC_MODE       "ndk" (default; NDK prebuilt clang, linux-x86_64/darwin hosts)
+#                     "sysroot" (system clang + lld against the NDK sysroot;
+#                     used on hosts the NDK has no prebuilt toolchain for, e.g.
+#                     linux-aarch64 sandboxes. Not the release path.)
+#
+# Output: dist/<abi>/libfoxcore.so, then tools/elfcheck gates it (16 KB PT_LOAD
+# alignment, no TEXTREL, DT_NEEDED allow-list, JNI exports).
+set -euo pipefail
+
+ABI="${1:?abi}"
+VERSION="${2:-0.0.0-dev}"
+API="${FOX_API:-24}"
+MODE="${FOX_CC_MODE:-ndk}"
+NDK="${ANDROID_NDK_HOME:?ANDROID_NDK_HOME not set}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+case "$ABI" in
+  arm64-v8a)   GOARCH=arm64; GOARM=;  TRIPLE=aarch64-linux-android ;;
+  armeabi-v7a) GOARCH=arm;   GOARM=7; TRIPLE=armv7a-linux-androideabi ;;
+  x86_64)      GOARCH=amd64; GOARM=;  TRIPLE=x86_64-linux-android ;;
+  *) echo "unknown ABI $ABI" >&2; exit 2 ;;
+esac
+
+PAGE_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
+HARDEN="-Wl,-z,relro -Wl,-z,now -Wl,--build-id=none -Wl,-z,noexecstack"
+
+if [ "$MODE" = "ndk" ]; then
+  HOST_TAG=""
+  for t in linux-x86_64 darwin-x86_64; do
+    [ -d "$NDK/toolchains/llvm/prebuilt/$t" ] && HOST_TAG=$t && break
+  done
+  [ -n "$HOST_TAG" ] || { echo "no NDK prebuilt toolchain for this host; use FOX_CC_MODE=sysroot" >&2; exit 3; }
+  CC="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/${TRIPLE}${API}-clang"
+  EXTRA_CFLAGS=""
+  EXTRA_LDFLAGS=""
+else
+  SYSROOT="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/sysroot | head -1)"
+  RTDIR="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/lib/clang/*/lib/linux | head -1)"
+  case "$ABI" in
+    arm64-v8a) RT=aarch64 ;; armeabi-v7a) RT=arm ;; x86_64) RT=x86_64 ;;
+  esac
+  CC="clang"
+  EXTRA_CFLAGS="--target=${TRIPLE}${API} --sysroot=$SYSROOT"
+  EXTRA_LDFLAGS="--target=${TRIPLE}${API} --sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt -resource-dir=$(dirname "$(dirname "$RTDIR")") -L$RTDIR"
+  # The NDK's compiler-rt builtins (bionic does not ship libgcc).
+  EXTRA_LDFLAGS="$EXTRA_LDFLAGS $RTDIR/libclang_rt.builtins-${RT}-android.a"
+fi
+
+OUT="$ROOT/dist/$ABI"
+mkdir -p "$OUT"
+cd "$ROOT"
+export CGO_ENABLED=1 GOOS=android GOARCH GOARM CC
+export CGO_CFLAGS="-O2 -fPIC $EXTRA_CFLAGS"
+export CGO_LDFLAGS="$EXTRA_LDFLAGS"
+go build -trimpath -buildvcs=false -buildmode=c-shared \
+  -ldflags "-s -w -buildid= -X github.com/CHAKCAAD/AETHONE-fox-core/internal/host.Version=$VERSION -extldflags '$PAGE_FLAGS $HARDEN'" \
+  -o "$OUT/libfoxcore.so" ./cmd/libfoxcore
+rm -f "$OUT/libfoxcore.h"
+env -u GOOS -u GOARCH -u GOARM -u CC -u CGO_CFLAGS -u CGO_LDFLAGS CGO_ENABLED=0 \
+  go run ./tools/elfcheck -abi "$ABI" "$OUT/libfoxcore.so"
+sha256sum "$OUT/libfoxcore.so" | tee "$OUT/libfoxcore.so.sha256"

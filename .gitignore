@@ -1,0 +1,11 @@
+# build output (published as release assets, never committed)
+/dist/
+/out/
+*.so
+*.h
+# signing material must never enter this repo
+*.key.pem
+*.p8
+*.pk8
+/testkeys/
+/secrets/

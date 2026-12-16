@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "upstream": {
+    "name": "Arman VPN client",
+    "repo": "https://github.com/armanlife/arman-vpn-client",
+    "license": "GPL-3.0-only (LICENSE in upstream repo; no 'or later' grant found)",
+    "tag": "v1.0.24",
+    "commit": "dbceb19e266d6e771a42dd1f144bc6d3a4e39dcc",
+    "tree": "3f5272ad22fa106463948cf5cbf770f6883f44d0",
+    "commit_date": "2026-12-09T21:12:16Z",
+    "reviewed_head_note": "Upstream main d42be7573ae36d512dd178b54b61304174a53c3e (2026-12-15, 'Merge pull requests #62, #79, #97, #108, #118 and #155') is a merge whose tree is IDENTICAL to v1.0.24 (same tree 3f5272ad…; git diff dbceb19 d42be75 is empty). The pin is the tagged release commit dbceb19e."
+  },
+  "not_an_upstream": [
+    {
+      "name": "DicodePing fox-helper",
+      "repo": "https://github.com/mcodersir/dicodePing",
+      "reason": "Vendored copy of Arman core (its own UPSTREAM.json pins Arman v1.0.24 dbceb19e). Not an independent source; not used."
+    }
+  ],
+  "vendored_files": [],
+  "vendored_files_note": "Milestone 1 (proof of concept) vendors NO upstream code yet: cmd/libfoxcore, internal/host, internal/socks5, internal/manifest and tools/* are original to this repository. When protocol code is vendored (planned: core/internal/{fxa,guardian,controlplane,firefoxtls,hellosplit,resolver,serverlist,proxy (minus WARP/TUN/desktop),accounts (policy),logx,securefile}), every file is copied verbatim from the pinned commit into upstream/arman/ and listed here with path, upstream sha256 and local sha256; any modification is listed under 'adaptations' with a reason, and CI re-checks the hashes.",
+  "adaptations": []
+}

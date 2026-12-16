@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Fox core: test → per-ABI c-shared build (NDK r26d, 16 KB aligned) → signed
+# manifest (ECDSA-P256, key from a protected environment secret) → optional
+# draft GitHub Release.
+#
+# NOT RUN YET (Milestone 1 was prepared offline). Before the first run:
+#   1. create environment `fox-manifest-signing` with required reviewers;
+#   2. add secret FOX_MANIFEST_SIGNING_KEY (PKCS#8 PEM of the ACTIVE key) to
+#      that environment only — never to the repository, never to a file in git;
+#   3. commit the PUBLIC keys (active + standby) under keys/ (see keys/README.md).
+#
+# Actions are pinned by commit SHA (same pins as CHAKCAAD/AETHONE workflows).
+name: release-core
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "core version, e.g. 0.1.0"
+        required: true
+      serial:
+        description: "release serial (must be > the last published serial)"
+        required: true
+      expires_days:
+        description: "manifest validity in days"
+        default: "90"
+      min_api:
+        description: "minimum Android API level"
+        default: "24"
+      min_app:
+        description: "minimum AETHONE build number (pubspec +N, not the ABI-prefixed versionCode)"
+        required: true
+      publish:
+        description: "create a DRAFT release with the assets"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.2"
+  NDK_VERSION: "r26d"
+  FOX_API: "24"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: vet + test (race)
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: no private keys in tree
+        run: |
+          if git grep -lE 'BEGIN (EC |ENCRYPTED )?PRIVATE KEY' -- . ; then
+            echo "private key material found in repository" >&2; exit 1
+          fi
+      - name: UPSTREAM pin is the reviewed Arman v1.0.24 commit
+        run: jq -e '.upstream.commit == "dbceb19e266d6e771a42dd1f144bc6d3a4e39dcc"' UPSTREAM.json
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: false
+      - name: build ${{ matrix.abi }}
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          FOX_CC_MODE: ndk
+          VERSION: ${{ inputs.version || format('0.0.0-ci.{0}', github.run_number) }}
+        run: scripts/build-android.sh "${{ matrix.abi }}" "$VERSION"
+      - name: reproducibility (second build must be byte-identical)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          FOX_CC_MODE: ndk
+          VERSION: ${{ inputs.version || format('0.0.0-ci.{0}', github.run_number) }}
+        run: |
+          cp "dist/${{ matrix.abi }}/libfoxcore.so" /tmp/first.so
+          go clean -cache
+          scripts/build-android.sh "${{ matrix.abi }}" "$VERSION"
+          cmp /tmp/first.so "dist/${{ matrix.abi }}/libfoxcore.so"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: libfoxcore-${{ matrix.abi }}
+          path: dist/${{ matrix.abi }}/libfoxcore.so*
+          if-no-files-found: error
+
+  manifest:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: fox-manifest-signing
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: art
+      - name: anti-downgrade — serial must exceed the last published serial
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERIAL: ${{ inputs.serial }}
+        run: |
+          [[ "$SERIAL" =~ ^[1-9][0-9]*$ ]] || { echo "bad serial"; exit 1; }
+          last=0
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern fox-manifest.json --output /tmp/prev.json 2>/dev/null; then
+            last=$(jq -r .serial /tmp/prev.json)
+          fi
+          echo "last published serial: $last"
+          [ "$SERIAL" -gt "$last" ] || { echo "serial $SERIAL must be > $last"; exit 1; }
+      - name: build manifest (canonical bytes)
+        env:
+          VERSION: ${{ inputs.version }}
+          SERIAL: ${{ inputs.serial }}
+          DAYS: ${{ inputs.expires_days }}
+          MIN_API: ${{ inputs.min_api }}
+          MIN_APP: ${{ inputs.min_app }}
+        run: |
+          go build -o /tmp/foxsign ./tools/foxsign
+          KEY_ID=$(cat keys/ACTIVE_KEY_ID)
+          mkdir -p out
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "art/libfoxcore-$abi/libfoxcore.so" "out/libfoxcore-$VERSION-$abi.so"
+          done
+          /tmp/foxsign manifest -key-id "$KEY_ID" -serial "$SERIAL" -version "$VERSION" \
+            -expires-days "$DAYS" -min-api "$MIN_API" -min-app "$MIN_APP" \
+            -base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" \
+            -repo "https://github.com/$GITHUB_REPOSITORY" -commit "$GITHUB_SHA" \
+            -upstream "armanlife/arman-vpn-client@$(jq -r .upstream.commit UPSTREAM.json)" \
+            -artifact "arm64-v8a=out/libfoxcore-$VERSION-arm64-v8a.so" \
+            -artifact "armeabi-v7a=out/libfoxcore-$VERSION-armeabi-v7a.so" \
+            -artifact "x86_64=out/libfoxcore-$VERSION-x86_64.so" \
+            $(sed 's/^/-revoke-key /' keys/REVOKED_KEY_IDS 2>/dev/null | tr '\n' ' ') \
+            -out out/fox-manifest.json
+      - name: sign (key exists only in this step's temp file)
+        env:
+          FOX_MANIFEST_SIGNING_KEY: ${{ secrets.FOX_MANIFEST_SIGNING_KEY }}
+        run: |
+          [ -n "$FOX_MANIFEST_SIGNING_KEY" ] || { echo "secret FOX_MANIFEST_SIGNING_KEY missing"; exit 1; }
+          umask 077
+          KEYFILE="$RUNNER_TEMP/fox-signing.pem"
+          trap 'shred -u "$KEYFILE" 2>/dev/null || rm -f "$KEYFILE"' EXIT
+          printf '%s\n' "$FOX_MANIFEST_SIGNING_KEY" > "$KEYFILE"
+          /tmp/foxsign sign -key "$KEYFILE" -in out/fox-manifest.json -out out/fox-manifest.json.sig
+      - name: verify against the committed PUBLIC keys (exact published bytes)
+        run: |
+          args=""
+          for p in keys/*.pub.pem; do args="$args -pub $p"; done
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            /tmp/foxsign verify $args -in out/fox-manifest.json -sig out/fox-manifest.json.sig -abi $abi
+          done
+          (cd out && sha256sum * > SHA256SUMS)
+      - name: corresponding source bundle (GPL-3.0 §6)
+        run: |
+          git archive --format=tar.gz --prefix="AETHONE-fox-core-${{ inputs.version }}/" -o "out/AETHONE-fox-core-${{ inputs.version }}-source.tar.gz" "$GITHUB_SHA"
+          cp LICENSE NOTICE.md THIRD_PARTY_NOTICES.md UPSTREAM.json out/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-release
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: manifest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fox-release
+          path: out
+      - name: draft release (a human publishes it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ inputs.version }}" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "Fox core ${{ inputs.version }} (serial ${{ inputs.serial }})" \
+            --notes "Unofficial; not Mozilla. GPL-3.0. Corresponding source: AETHONE-fox-core-${{ inputs.version }}-source.tar.gz (commit $GITHUB_SHA)." \
+            out/*

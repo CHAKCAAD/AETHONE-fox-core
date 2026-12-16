@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// libfoxcore — the AETHONE Fox core as a Go c-shared library.
+//
+// Built with `go build -buildmode=c-shared` per Android ABI (see
+// scripts/build-android.sh). The C ABI below is wrapped by jni.c into JNI
+// entry points for the Kotlin object com.chakcaad.aethone.fox.FoxNative,
+// which AETHONE loads with System.load() inside its dedicated ":fox" process.
+//
+// Every string returned by an exported function is malloc'd by Go and must
+// be released with FoxFree (jni.c does this).
+package main
+
+/*
+#include <stdlib.h>
+*/
+import "C"
+
+import (
+	"unsafe"
+
+	"github.com/CHAKCAAD/AETHONE-fox-core/internal/host"
+)
+
+//export FoxVersion
+func FoxVersion() *C.char { return C.CString(host.Version) }
+
+//export FoxApiLevel
+func FoxApiLevel() C.int { return C.int(host.APILevel) }
+
+//export FoxStart
+func FoxStart(cfg *C.char) *C.char {
+	if cfg == nil {
+		return C.CString(`{"ok":false,"error":"nil config","state":"stopped"}`)
+	}
+	return C.CString(host.JSON(host.Start([]byte(C.GoString(cfg)))))
+}
+
+//export FoxStop
+func FoxStop() *C.char { return C.CString(host.JSON(host.Stop())) }
+
+//export FoxStatus
+func FoxStatus() *C.char { return C.CString(host.JSON(host.CurrentStatus())) }
+
+//export FoxFree
+func FoxFree(p *C.char) { C.free(unsafe.Pointer(p)) }
+
+// main is required by -buildmode=c-shared and never runs.
+func main() {}
