@@ -32,7 +32,7 @@ case "$ABI" in
 esac
 
 PAGE_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
-HARDEN="-Wl,-z,relro -Wl,-z,now -Wl,--build-id=none -Wl,-z,noexecstack"
+HARDEN="-Wl,-z,relro -Wl,-z,now -Wl,--build-id=none -Wl,-z,noexecstack -Wl,-soname,libfoxcore.so"
 
 if [ "$MODE" = "ndk" ]; then
   HOST_TAG=""
