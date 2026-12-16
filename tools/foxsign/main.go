@@ -118,10 +118,11 @@ func mkManifest(args []string) {
 	upstream := fs.String("upstream", "", "upstream pin")
 	out := fs.String("out", "fox-manifest.json", "output")
 	var arts, revKeys multi
-	var revSerials multi
+	var revSerials, revArts multi
 	fs.Var(&arts, "artifact", "abi=path (repeatable)")
 	fs.Var(&revKeys, "revoke-key", "revoked key id (repeatable)")
 	fs.Var(&revSerials, "revoke-serial", "revoked serial (repeatable)")
+	fs.Var(&revArts, "revoke-artifact", "revoked artifact sha256 (repeatable)")
 	_ = fs.Parse(args)
 	if *issued == 0 {
 		*issued = time.Now().Unix()
@@ -131,6 +132,9 @@ func mkManifest(args []string) {
 		CoreAPI: *coreAPI, IssuedAt: *issued, ExpiresAt: *issued + int64(*days)*86400,
 		Source:        manifest.Source{Repo: *repo, Commit: *commit, Upstream: *upstream},
 		RevokedKeyIDs: append([]string{}, revKeys...),
+	}
+	if len(revArts) > 0 {
+		m.RevokedArtifacts = append([]string{}, revArts...)
 	}
 	for _, s := range revSerials {
 		var n int64

@@ -31,6 +31,7 @@ var machines = map[string]struct {
 	"arm64-v8a":   {elf.EM_AARCH64, elf.ELFCLASS64},
 	"armeabi-v7a": {elf.EM_ARM, elf.ELFCLASS32},
 	"x86_64":      {elf.EM_X86_64, elf.ELFCLASS64},
+	"x86":         {elf.EM_386, elf.ELFCLASS32}, // evaluation only, not released
 }
 
 var allowedNeeded = map[string]bool{"libc.so": true, "libdl.so": true, "libm.so": true, "liblog.so": true}

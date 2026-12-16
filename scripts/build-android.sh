@@ -3,12 +3,17 @@
 #
 # Build libfoxcore.so for one Android ABI (Go -buildmode=c-shared + JNI shim).
 #
-#   scripts/build-android.sh <arm64-v8a|armeabi-v7a|x86_64> [version]
+#   scripts/build-android.sh <arm64-v8a|armeabi-v7a|x86_64|x86> [version]
+#
+# x86 (32-bit) is EVALUATION ONLY: it builds and passes the ELF gate, but it
+# is not in the release matrix nor in the manifest ABI allow-list.
 #
 # Env:
 #   ANDROID_NDK_HOME  NDK root (CI pins r26d = 26.3.11579264)
 #   FOX_API           target API level (default 24 = AETHONE minSdk)
 #   FOX_CC_MODE       "ndk" (default; NDK prebuilt clang, linux-x86_64/darwin hosts)
+#                     On a linux-aarch64 host the linux-x86_64 NDK prebuilts run
+#                     through qemu-user + binfmt_misc (Debian qemu-user-binfmt).
 #                     "sysroot" (system clang + lld against the NDK sysroot;
 #                     used on hosts the NDK has no prebuilt toolchain for, e.g.
 #                     linux-aarch64 sandboxes. Not the release path.)
@@ -28,6 +33,7 @@ case "$ABI" in
   arm64-v8a)   GOARCH=arm64; GOARM=;  TRIPLE=aarch64-linux-android ;;
   armeabi-v7a) GOARCH=arm;   GOARM=7; TRIPLE=armv7a-linux-androideabi ;;
   x86_64)      GOARCH=amd64; GOARM=;  TRIPLE=x86_64-linux-android ;;
+  x86)         GOARCH=386;   GOARM=;  TRIPLE=i686-linux-android ;;
   *) echo "unknown ABI $ABI" >&2; exit 2 ;;
 esac
 
@@ -47,7 +53,7 @@ else
   SYSROOT="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/sysroot | head -1)"
   RTDIR="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/lib/clang/*/lib/linux | head -1)"
   case "$ABI" in
-    arm64-v8a) RT=aarch64 ;; armeabi-v7a) RT=arm ;; x86_64) RT=x86_64 ;;
+    arm64-v8a) RT=aarch64 ;; armeabi-v7a) RT=arm ;; x86_64) RT=x86_64 ;; x86) RT=i686 ;;
   esac
   CC="clang"
   EXTRA_CFLAGS="--target=${TRIPLE}${API} --sysroot=$SYSROOT"

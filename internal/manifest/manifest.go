@@ -72,6 +72,11 @@ type Manifest struct {
 	RevokedKeyIDs  []string   `json:"revoked_key_ids"`
 	RevokedSerials []int64    `json:"revoked_serials"`
 	Artifacts      []Artifact `json:"artifacts"`
+	// RevokedArtifacts lists sha256 values of earlier artifacts the owner
+	// revokes (app: permanent reject, only because it is inside the signed
+	// bytes). Optional: omitted when empty, so schema-1 manifests without it
+	// keep their exact canonical bytes.
+	RevokedArtifacts []string `json:"revoked_artifacts,omitempty"`
 }
 
 // Envelope is the detached signature file.
@@ -122,8 +127,21 @@ func (m *Manifest) Validate() error {
 	if len(m.Artifacts) == 0 {
 		return errors.New("no artifacts")
 	}
+	if len(m.RevokedArtifacts) > 256 {
+		return errors.New("too many revoked_artifacts")
+	}
+	revoked := map[string]bool{}
+	for _, r := range m.RevokedArtifacts {
+		if !reHex64.MatchString(r) {
+			return fmt.Errorf("revoked_artifacts: %q is not a sha256", r)
+		}
+		revoked[r] = true
+	}
 	seen := map[string]bool{}
 	for _, a := range m.Artifacts {
+		if revoked[a.SHA256] {
+			return fmt.Errorf("artifact %s: manifest revokes its own artifact", a.ABI)
+		}
 		if !ABIs[a.ABI] || seen[a.ABI] {
 			return fmt.Errorf("abi %q unknown or duplicated", a.ABI)
 		}

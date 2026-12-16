@@ -168,3 +168,31 @@ func TestValidateRejectsHTTPAndLowAlign(t *testing.T) {
 		t.Error("4 KB alignment accepted")
 	}
 }
+
+func TestRevokedArtifactsOptionalAndValidated(t *testing.T) {
+	m := &Manifest{
+		Schema: Schema, Engine: Engine, KeyID: "fox-0123456789abcdef", Serial: 2, Version: "v", CoreAPI: 1,
+		IssuedAt: 1, ExpiresAt: 2,
+		Artifacts: []Artifact{{ABI: "arm64-v8a", URL: "https://x/a.so", SHA256: strings.Repeat("a", 64), Size: 1, MinAPI: 24, PageAlign: 16384}},
+	}
+	raw, err := Encode(m)
+	if err != nil || bytes.Contains(raw, []byte("revoked_artifacts")) {
+		t.Fatalf("empty revoked_artifacts must be omitted: %v %s", err, raw)
+	}
+	m.RevokedArtifacts = []string{strings.Repeat("b", 64)}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = Encode(m)
+	if !bytes.HasSuffix(raw, []byte(`,"revoked_artifacts":["`+strings.Repeat("b", 64)+`"]}`)) {
+		t.Fatalf("canonical position: %s", raw)
+	}
+	m.RevokedArtifacts = []string{"nothex"}
+	if m.Validate() == nil {
+		t.Fatal("non-hex revoked artifact accepted")
+	}
+	m.RevokedArtifacts = []string{strings.Repeat("a", 64)}
+	if m.Validate() == nil {
+		t.Fatal("self-revocation accepted")
+	}
+}
