@@ -70,7 +70,9 @@ EOS
   chmod +x "$WORK/cc"
   CC="$WORK/cc"
   EXTRA_CFLAGS=""
-  EXTRA_LDFLAGS=""
+  # zig's driver does not apply Go's "-s" to the C objects' DWARF, whose
+  # temp-dir paths would make the output differ from build to build.
+  EXTRA_LDFLAGS="-Wl,--strip-debug"
 else
   SYSROOT="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/sysroot | head -1)"
   RTDIR="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/lib/clang/*/lib/linux | head -1)"
