@@ -5,19 +5,26 @@
 > [AETHONE](https://github.com/CHAKCAAD/AETHONE). Use only accounts you are
 > authorised to use and respect Mozilla's terms.
 
-Status: **Milestone 1 — proof of concept.** The library loads, exposes a JNI
-surface and runs a loopback SOCKS5 listener with mandatory per-session
-credentials. It does **not** talk to Mozilla yet (no Firefox Account, no
-Guardian, no MASQUE). Upstream protocol code (Arman VPN v1.0.24) is pinned in
-`UPSTREAM.json` but not vendored yet.
+Status: **M4 (branch `m4-guardian-core`, unreleased) — core_api 2.** Mode
+`direct` is the Milestone-1 PoC (loopback RFC 1929 SOCKS5 that egresses
+directly). Mode `guardian` takes an in-memory Firefox Account credential,
+obtains a Guardian ProxyPass and sends every SOCKS CONNECT through Mozilla's
+proxy (HTTP/2, HTTP/1.1 fallback), using Arman VPN core v1.0.24 vendored
+byte-identical under `third_party/arman/core` (`UPSTREAM.json`). TCP only.
+Contract: `docs/CORE-API-2.md`; audit: `docs/M4-CAPABILITY-AUDIT.md`. Tested
+with local fixtures only — never against live Mozilla services.
 
 ## What is in here
 
 | Path | What |
 |---|---|
-| `cmd/libfoxcore/` | `-buildmode=c-shared` entry: C exports `FoxVersion/FoxApiLevel/FoxStart/FoxStop/FoxStatus/FoxFree` + `jni.c` shim for `com.chakcaad.aethone.fox.FoxNative` |
-| `internal/host/` | process-wide engine, JSON config/status (`core_api = 1`) |
-| `internal/socks5/` | SOCKS5, RFC 1929 auth only, 127.0.0.1 only, TCP CONNECT only (UDP ASSOCIATE/BIND → `0x07`) |
+| `cmd/libfoxcore/` | `-buildmode=c-shared` entry: C exports `FoxVersion/FoxApiLevel/FoxStart/FoxStop/FoxStatus/FoxRefresh/FoxTakeCredential/FoxFree` + `jni.c` shim for `com.chakcaad.aethone.fox.FoxNative` |
+| `internal/host/` | process-wide engine, JSON config/status (`core_api = 2`, modes `direct`/`guardian`) |
+| `internal/socks5/` | SOCKS5, RFC 1929 auth only, 127.0.0.1 only, TCP CONNECT only (UDP ASSOCIATE/BIND → `0x07`), pluggable dialer + port policy |
+| `internal/fixture/` | offline Mozilla stand-in for tests (FxA OAuth, Guardian, H2/H1 CONNECT proxy) |
+| `third_party/arman/core/` | vendored Arman VPN core subset (nested module, upstream import paths) + `aethonebridge/` glue |
+| `tools/upstreamcheck/` | verifies/regenerates the per-file sha256 manifest `UPSTREAM.json` |
+| `scripts/vendor-arman.sh` | re-creates the vendored tree from the pinned commit |
 | `internal/manifest/` | manifest schema 1, canonical encoding, ECDSA-P256 sign/verify (reference for the Kotlin verifier) |
 | `tools/foxsign/` | `keygen`, `manifest`, `sign`, `verify`, `pubinfo` |
 | `tools/elfcheck/` | release gate: ABI, ET_DYN, PT_LOAD align ≥ 16 KB, no TEXTREL, DT_NEEDED allow-list, exports |
@@ -36,10 +43,17 @@ ANDROID_NDK_HOME=/path/to/android-ndk-r26d scripts/build-android.sh arm64-v8a 0.
 
 # hosts without NDK prebuilt toolchains (e.g. linux-aarch64): system clang+lld + NDK sysroot
 FOX_CC_MODE=sysroot ANDROID_NDK_HOME=... scripts/build-android.sh arm64-v8a 0.1.0
+
+# hosts with neither (evaluation only): zig cc + NDK sysroot
+FOX_CC_MODE=zig ZIG=/path/to/zig ANDROID_NDK_HOME=... scripts/build-android.sh arm64-v8a 0.2.0
+
+# vendored engine checks
+go run ./tools/upstreamcheck
+(cd third_party/arman/core && go vet ./... && go test ./...)
 ```
 Output: `dist/<abi>/libfoxcore.so` (+ `.sha256`). ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`; API floor 24.
 
-## JNI / C contract (core_api 1)
+## JNI / C contract (core_api 1 — still valid as `mode:"direct"`; core_api 2: `docs/CORE-API-2.md`)
 
 | Kotlin (`FoxNative`) | C export | Returns |
 |---|---|---|
