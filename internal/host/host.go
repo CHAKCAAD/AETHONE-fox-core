@@ -366,8 +366,13 @@ func parse(raw []byte) (Config, error) {
 	if c.ListenPort < 0 || c.ListenPort > 65535 {
 		return c, errors.New("config: listen_port out of range")
 	}
-	if len(c.SocksUsername) < 8 || len(c.SocksUsername) > 255 {
-		return c, errors.New("config: socks_username must be a per-session random value of 8..255 bytes")
+	// RFC 1929 bounds only. The username is an identifier, not a secret: the
+	// per-session entropy lives in socks_password (>= 16 bytes, AETHONE's
+	// loopback gate sends a 256-bit hex secret). A fixed, shared username lets
+	// the core join AETHONE's loopback gate (user "aethone", 7 bytes, also
+	// hard-coded in the Lantern sidecar) instead of a second credential scheme.
+	if len(c.SocksUsername) < 1 || len(c.SocksUsername) > 255 {
+		return c, errors.New("config: socks_username must be 1..255 bytes (RFC 1929)")
 	}
 	if len(c.SocksPassword) < 16 || len(c.SocksPassword) > 255 {
 		return c, errors.New("config: socks_password must be a per-session random value of 16..255 bytes")
