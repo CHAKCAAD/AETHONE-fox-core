@@ -15,11 +15,14 @@ func refreshRuntimeAuth(ctx context.Context, auth *runtimeAuth) (*runtimeAuth, e
 	if auth == nil || auth.Token == nil || auth.Token.RefreshToken == "" {
 		return nil, fmt.Errorf("no refresh token available")
 	}
+	if err := auth.beforeRefresh(); err != nil { // AETHONE: rotation gate (aethone_memauth.go)
+		return nil, err
+	}
 	token, err := fxa.RefreshToken(fxa.WithRequestTimeout(ctx, APIRequestTimeout), auth.Token.RefreshToken)
 	if err != nil {
 		return nil, err
 	}
-	refreshed := &runtimeAuth{Token: token, ObtainedAt: time.Now(), persist: auth.persist, accountID: auth.accountID}
+	refreshed := &runtimeAuth{Token: token, ObtainedAt: time.Now(), persist: auth.persist, accountID: auth.accountID, gate: auth.gate}
 	if err := refreshed.save(); err != nil {
 		logx.Warn("saving refreshed tokens failed: %v", err)
 	}
@@ -46,6 +49,8 @@ type runtimeAuth struct {
 	persist func(*runtimeAuth) error
 	// accountID names the stored account in multi-account mode.
 	accountID string
+	// gate, when set, may refuse a refresh_token grant (AETHONE).
+	gate func(refreshToken string) error
 }
 
 // save persists the credentials where they were loaded from; auths

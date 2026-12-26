@@ -43,7 +43,18 @@ const (
 	EQUOTA    = "E_QUOTA"
 	EREGION   = "E_REGION"
 	EUPSTREAM = "E_UPSTREAM"
+	ESTATE    = "E_STATE"
 )
+
+// ErrRotationDeferred is what a refresh gate (Options.BeforeRefresh) returns
+// to postpone an FxA refresh_token grant: the refresh token about to be spent
+// is not yet acknowledged as stored by the app (CORE-API-2 §9.7). Classified
+// E_STATE with detail "credential_unacked"; the engine retries on its normal
+// renewal schedule.
+var ErrRotationDeferred = errors.New("FxA refresh deferred: the app has not acknowledged the refresh token yet")
+
+// DetailCredentialUnacked is FailureCode's value for ErrRotationDeferred.
+const DetailCredentialUnacked = "credential_unacked"
 
 // Transport names in the API (upstream's constants).
 const (
@@ -97,6 +108,35 @@ type Options struct {
 	// OnCredential is told, from any goroutine, about every credential the
 	// engine obtained or refreshed. It must keep it in memory only.
 	OnCredential func(Credential)
+	// BeforeRefresh, when set, is asked (from any goroutine) before every
+	// FxA refresh_token grant with the refresh token about to be spent. An
+	// error (normally ErrRotationDeferred) postpones that refresh.
+	BeforeRefresh func(refreshToken string) error
+}
+
+// notifier delivers OnCredential until its engine is closed (or its Start
+// failed): a late FxA answer must never reach the host after the session it
+// belongs to has ended (CORE-API-2 §9.3).
+type notifier struct {
+	mu     sync.Mutex
+	fn     func(Credential)
+	closed bool
+}
+
+func (n *notifier) call(c Credential) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed || n.fn == nil {
+		return
+	}
+	n.fn(c)
+}
+
+// close stops delivery; it waits for a delivery in progress to finish.
+func (n *notifier) close() {
+	n.mu.Lock()
+	n.closed = true
+	n.mu.Unlock()
 }
 
 // Engine is one running connection to Mozilla's proxy.
@@ -107,6 +147,7 @@ type Engine struct {
 	mu      sync.Mutex
 	closed  bool
 	started time.Time
+	notes   *notifier
 }
 
 // Quota is the account's usage as Guardian last reported it.
@@ -237,7 +278,7 @@ func (o Options) memoryAuth(ctx context.Context, cred Credential) (*proxy.Memory
 	if cred.SessionToken != "" {
 		o.notify(tok, at)
 	}
-	return proxy.NewMemoryAuth(tok, at, o.notify), nil
+	return proxy.NewMemoryAuth(tok, at, o.notify, o.BeforeRefresh), nil
 }
 
 // candidates lists the servers to try, best first.
@@ -267,7 +308,14 @@ func (e *noServerError) Error() string {
 
 // Start signs in with cred, obtains a ProxyPass, and opens an upstream
 // session to the first server that accepts it. ctx bounds the whole start.
-func Start(ctx context.Context, o Options, cred Credential) (*Engine, error) {
+func Start(ctx context.Context, o Options, cred Credential) (e *Engine, err error) {
+	notes := &notifier{fn: o.OnCredential}
+	o.OnCredential = notes.call
+	defer func() {
+		if err != nil {
+			notes.close()
+		}
+	}()
 	if err := ValidateTransports(o.Transports); err != nil {
 		return nil, &ConfigError{err}
 	}
@@ -332,7 +380,7 @@ func Start(ctx context.Context, o Options, cred Credential) (*Engine, error) {
 			lastErr = err
 			continue
 		}
-		e := &Engine{ctl: ctl, server: server, opts: o, started: time.Now()}
+		e := &Engine{ctl: ctl, server: server, opts: o, started: time.Now(), notes: notes}
 		go ctl.RunRenewalLoop()
 		go ctl.RunQuotaMonitorLoop()
 		return e, nil
@@ -395,12 +443,14 @@ func (e *Engine) OpenTunnel(ctx context.Context, authority string) (net.Conn, er
 	}
 }
 
-// UpdateCredential swaps the credential without closing open tunnels and
-// fetches a new pass with it.
-func (e *Engine) UpdateCredential(ctx context.Context, cred Credential) error {
+// UpdateCredential fetches a pass with cred and, only if that succeeded,
+// makes cred the credential the engine renews with (open tunnels are kept).
+// A refused credential leaves the previous one in charge. adopted reports
+// whether cred was adopted (err may still be a session-swap failure then).
+func (e *Engine) UpdateCredential(ctx context.Context, cred Credential) (adopted bool, err error) {
 	auth, err := e.opts.memoryAuth(ctx, cred)
 	if err != nil {
-		return err
+		return false, err
 	}
 	return e.ctl.ReplaceAuth(auth)
 }
@@ -430,6 +480,11 @@ func (e *Engine) Status() Status {
 		Accepting:     rs.Accepting,
 		LastError:     rs.LastError,
 	}
+	if err := e.ctl.LastRenewalError(); err != nil {
+		if d := FailureCode(err); d == DetailCredentialUnacked || d == "region" {
+			st.LastError = d
+		}
+	}
 	if rs.QuotaUnlimited {
 		st.Quota = Quota{Known: true, Unlimited: true}
 	} else if rs.QuotaLimitBytes != nil && rs.QuotaRemainingBytes != nil {
@@ -453,6 +508,9 @@ func (e *Engine) Close() error {
 	}
 	e.closed = true
 	e.mu.Unlock()
+	if e.notes != nil {
+		e.notes.close() // no credential callback after Close
+	}
 	return e.ctl.Close()
 }
 
@@ -483,6 +541,12 @@ func Classify(err error) string {
 	switch {
 	case errors.As(err, &cfg):
 		return ECONFIG
+	case errors.Is(err, ErrRotationDeferred):
+		return ESTATE
+	case fxa.HTTPStatus(err) == http.StatusUnavailableForLegalReasons:
+		// FxA 451 (unavailable_in_region): upstream has no fxa sentinel for
+		// it; the contract (CORE-API-2 §6) says E_REGION like Guardian 451.
+		return EREGION
 	case errors.Is(err, guardian.ErrRegionUnavailable):
 		return EREGION
 	case errors.Is(err, guardian.ErrQuotaExceeded):
@@ -503,5 +567,17 @@ func Classify(err error) string {
 	return EUPSTREAM
 }
 
-// FailureCode is upstream's finer failure code (no_network, refused, ...).
-func FailureCode(err error) string { return proxy.FailureCode(err) }
+// FailureCode is upstream's finer failure code (no_network, refused, ...),
+// plus "region" for an FxA 451 and "credential_unacked" for a deferred
+// refresh (both unknown upstream).
+func FailureCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrRotationDeferred):
+		return DetailCredentialUnacked
+	case fxa.HTTPStatus(err) == http.StatusUnavailableForLegalReasons:
+		return proxy.FailureRegion
+	}
+	return proxy.FailureCode(err)
+}

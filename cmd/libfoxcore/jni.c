@@ -13,6 +13,8 @@
 //   // core_api 2:
 //   @JvmStatic external fun nativeRefresh(requestJson: String): String
 //   @JvmStatic external fun nativeTakeCredential(): String   // reply holds a secret
+//   // core_api 2 revision 2.1 (capability "credential_ack"):
+//   @JvmStatic external fun nativeAckCredential(requestJson: String): String
 // }
 
 //go:build android || foxjni
@@ -77,4 +79,15 @@ JNIEXPORT jstring JNICALL
 Java_com_chakcaad_aethone_fox_FoxNative_nativeTakeCredential(JNIEnv *env, jclass clazz) {
     (void)clazz;
     return take(env, FoxTakeCredential());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chakcaad_aethone_fox_FoxNative_nativeAckCredential(JNIEnv *env, jclass clazz, jstring req) {
+    (void)clazz;
+    if (req == NULL) return take(env, FoxAckCredential(NULL));
+    const char *c = (*env)->GetStringUTFChars(env, req, NULL);
+    if (c == NULL) return NULL; /* OutOfMemoryError already pending */
+    char *res = FoxAckCredential((char *)c);
+    (*env)->ReleaseStringUTFChars(env, req, c);
+    return take(env, res);
 }

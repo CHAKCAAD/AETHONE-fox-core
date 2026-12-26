@@ -13,6 +13,7 @@
 //	CurrentStatus()      -> Status   (never blocks on the network)
 //	Refresh(request)     -> Status   (guardian: new credential / renew / network change)
 //	TakeCredential()     -> Credential reply (the ONLY call that returns a secret)
+//	AckCredential(req)   -> Ack reply (revision 2.1, capability credential_ack)
 //
 // Secrets (SOCKS credentials, FxA tokens, ProxyPass) are never echoed in a
 // Status, never logged, and never written to disk by the core.
@@ -29,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/CHAKCAAD/AETHONE-fox-core/internal/socks5"
 	bridge "github.com/armanlife/arman-vpn-client/core/aethonebridge"
@@ -93,6 +95,7 @@ type GuardianConfig struct {
 	DNS               []string          `json:"dns,omitempty"`
 	DNSSystemFallback bool              `json:"dns_system_fallback,omitempty"`
 	DoubledPathRetry  bool              `json:"doubled_path_retry,omitempty"`
+	CredentialAck     bool              `json:"credential_ack,omitempty"` // §9.7 rotation deferral
 	StartTimeoutMS    int               `json:"start_timeout_ms,omitempty"`
 	ConnectTimeoutMS  int               `json:"connect_timeout_ms,omitempty"`
 }
@@ -141,33 +144,27 @@ type ErrorInfo struct {
 
 // Status is returned by every call.
 type Status struct {
-	OK            bool          `json:"ok"`
-	Error         string        `json:"error,omitempty"`
-	ErrorCode     string        `json:"error_code,omitempty"`
-	State         string        `json:"state"`
-	Engine        string        `json:"engine"`
-	Version       string        `json:"version"`
-	API           int           `json:"api"`
-	Mode          string        `json:"mode,omitempty"`
-	Listen        string        `json:"listen,omitempty"`
-	TCPOnly       bool          `json:"tcp_only"`
-	UDP           bool          `json:"udp"`
-	AllowedPorts  []int         `json:"allowed_tcp_ports,omitempty"`
-	Upstream      *Upstream     `json:"upstream,omitempty"`
-	Quota         *Quota        `json:"quota,omitempty"`
-	Pass          *Pass         `json:"pass,omitempty"`
-	LastError     *ErrorInfo    `json:"last_error,omitempty"`
-	CredentialSeq int64         `json:"credential_seq"`
-	Stats         *socks5.Stats `json:"stats,omitempty"`
-}
-
-// CredentialReply is TakeCredential's answer.
-type CredentialReply struct {
-	OK           bool   `json:"ok"`
-	Error        string `json:"error,omitempty"`
-	ErrorCode    string `json:"error_code,omitempty"`
-	Seq          int64  `json:"seq"`
-	RefreshToken string `json:"refresh_token,omitempty"`
+	OK            bool            `json:"ok"`
+	Error         string          `json:"error,omitempty"`
+	ErrorCode     string          `json:"error_code,omitempty"`
+	State         string          `json:"state"`
+	Engine        string          `json:"engine"`
+	Version       string          `json:"version"`
+	API           int             `json:"api"`
+	Mode          string          `json:"mode,omitempty"`
+	Listen        string          `json:"listen,omitempty"`
+	TCPOnly       bool            `json:"tcp_only"`
+	UDP           bool            `json:"udp"`
+	AllowedPorts  []int           `json:"allowed_tcp_ports,omitempty"`
+	Upstream      *Upstream       `json:"upstream,omitempty"`
+	Quota         *Quota          `json:"quota,omitempty"`
+	Pass          *Pass           `json:"pass,omitempty"`
+	LastError     *ErrorInfo      `json:"last_error,omitempty"`
+	Instance      string          `json:"instance"`
+	Capabilities  []string        `json:"capabilities"`
+	CredentialSeq int64           `json:"credential_seq"` // == credential.gen
+	Credential    *CredentialInfo `json:"credential"`
+	Stats         *socks5.Stats   `json:"stats,omitempty"`
 }
 
 // RefreshRequest is Refresh's input.
@@ -186,6 +183,7 @@ type session struct {
 	engine  *bridge.Engine
 	secrets []string
 	startAt time.Time
+	attempt int64 // credential attempt id (credential.go); 0 in direct mode
 }
 
 var (
@@ -196,10 +194,6 @@ var (
 	startGen     int64
 	lastErr      *ErrorInfo
 	lastMode     string
-	credMu       sync.Mutex
-	credSeq      int64
-	credRefresh  string
-	credSecrets  []string
 	engineStart  = bridge.Start // replaced by tests
 	logSinkSetup sync.Once
 )
@@ -218,15 +212,17 @@ func redact(s string, secrets ...string) string {
 		}
 	}
 	if len(s) > 300 {
-		s = s[:300] + "…"
+		cut := 300
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut-- // never split a UTF-8 sequence
+		}
+		s = s[:cut] + "…"
 	}
 	return s
 }
 
 func allSecrets(extra ...string) []string {
-	credMu.Lock()
-	out := append([]string(nil), credSecrets...)
-	credMu.Unlock()
+	out := heldSecrets()
 	if cur != nil {
 		out = append(out, cur.secrets...)
 	}
@@ -254,8 +250,11 @@ func status(ok bool, code string, err error, secrets []string) Status {
 		st.State = StateStarting
 	}
 	st.LastError = lastErr
+	st.Capabilities = append([]string(nil), Capabilities...)
 	credMu.Lock()
-	st.CredentialSeq = credSeq
+	st.Instance = cs.instance
+	st.CredentialSeq = cs.gen
+	st.Credential = credInfoLocked()
 	credMu.Unlock()
 	if cur == nil {
 		return st
@@ -404,7 +403,7 @@ func parse(raw []byte) (Config, error) {
 			return c, errors.New("config: guardian.server must be host:port")
 		}
 	}
-	if g.Country != "" && (len(g.Country) != 2 || strings.ToUpper(g.Country) != strings.ToUpper(strings.Trim(g.Country, " "))) {
+	if g.Country != "" && !validCountry(g.Country) {
 		return c, errors.New("config: guardian.country must be a 2-letter code")
 	}
 	if err := bridge.ValidateTransports(g.Transports); err != nil {
@@ -424,33 +423,18 @@ func parse(raw []byte) (Config, error) {
 	return c, nil
 }
 
-func setCredential(c bridge.Credential) {
-	credMu.Lock()
-	defer credMu.Unlock()
-	if c.RefreshToken != "" && c.RefreshToken != credRefresh {
-		credRefresh = c.RefreshToken
-		credSeq++
+// validCountry: exactly two ASCII letters (ISO 3166-1 alpha-2 shape).
+func validCountry(c string) bool {
+	if len(c) != 2 {
+		return false
 	}
-	for _, s := range c.Secrets() {
-		dup := false
-		for _, x := range credSecrets {
-			if x == s {
-				dup = true
-			}
-		}
-		if !dup {
-			credSecrets = append(credSecrets, s)
+	for i := 0; i < 2; i++ {
+		ch := c[i] | 0x20
+		if ch < 'a' || ch > 'z' {
+			return false
 		}
 	}
-	if len(credSecrets) > 16 {
-		credSecrets = credSecrets[len(credSecrets)-16:]
-	}
-}
-
-func clearCredential() {
-	credMu.Lock()
-	credRefresh, credSecrets = "", nil
-	credMu.Unlock()
+	return true
 }
 
 func socksReply(err error) byte {
@@ -499,8 +483,11 @@ func Start(raw []byte) Status {
 
 	g := c.Guardian
 	secrets := append(g.Credential.secrets(), c.SocksUsername, c.SocksPassword)
-	clearCredential()
-	setCredential(g.Credential.bridge())
+	// The start credential is staged, not stored: it becomes the held token
+	// only once this Start succeeded (CORE-API-2 §9.3). FxA outputs during the
+	// attempt (exchange, rotation) are stored at once, even if Start fails.
+	supplied := g.Credential.bridge()
+	attempt, genAt := beginAttempt(supplied)
 	timeout := defaultStartTimeout
 	if g.StartTimeoutMS > 0 {
 		timeout = time.Duration(g.StartTimeoutMS) * time.Millisecond
@@ -520,12 +507,13 @@ func Start(raw []byte) Status {
 		DNSSystemFallback: g.DNSSystemFallback,
 		DoubledPathRetry:  g.DoubledPathRetry,
 		ConnectTimeout:    time.Duration(g.ConnectTimeoutMS) * time.Millisecond,
-		OnCredential:      setCredential,
+		OnCredential:      onEngineCredential(attempt),
+		BeforeRefresh:     refreshGate(attempt, g.CredentialAck),
 	}
 	if opts.ConnectTimeout == 0 {
 		opts.ConnectTimeout = defaultConnectTimeout
 	}
-	engine, err := engineStart(ctx, opts, g.Credential.bridge())
+	engine, err := engineStart(ctx, opts, supplied)
 	cancel()
 
 	mu.Lock()
@@ -541,6 +529,8 @@ func Start(raw []byte) Status {
 		if aborted {
 			code = ESTATE
 		}
+		endAttempt(attempt)
+		endAppCredential(supplied, genAt, false)
 		lastErr = errInfo(code, err, allSecrets(secrets...))
 		st := status(false, code, err, secrets)
 		if q, ok := bridge.QuotaOf(err); ok {
@@ -557,31 +547,37 @@ func Start(raw []byte) Status {
 	}
 	s, err := socks5.Listen(sc)
 	if err != nil {
+		endAttempt(attempt)
 		_ = engine.Close()
+		endAppCredential(supplied, genAt, false)
 		lastErr = errInfo(ECONFIG, err, secrets)
 		return status(false, ECONFIG, err, secrets)
 	}
-	cur = &session{mode: ModeGuardian, server: s, engine: engine, secrets: secrets, startAt: time.Now()}
+	endAppCredential(supplied, genAt, true)
+	cur = &session{mode: ModeGuardian, server: s, engine: engine, secrets: secrets, startAt: time.Now(), attempt: attempt}
 	return status(true, "", nil, nil)
 }
 
 // Stop closes the listener, the upstream and all connections, and cancels a
-// Start in progress. Idempotent.
+// Start in progress. Idempotent. It keeps the held refresh token (acked or
+// not) so an unacknowledged FxA rotation survives it (CORE-API-2 §9.3); no
+// credential reported by the stopped engine afterwards is accepted.
 func Stop() Status {
 	mu.Lock()
 	defer mu.Unlock()
 	if starting && startCancel != nil {
 		startCancel()
 		starting, startCancel = false, nil
+		endAttempt(0) // the cancelled attempt; it also ends itself
 	}
 	if cur != nil {
+		endAttempt(cur.attempt)
 		_ = cur.server.Close()
 		if cur.engine != nil {
 			_ = cur.engine.Close()
 		}
 		cur = nil
 	}
-	clearCredential()
 	return status(true, "", nil, nil)
 }
 
@@ -628,10 +624,15 @@ func Refresh(raw []byte) Status {
 		err = engine.NetworkChanged()
 	}
 	if err == nil && req.Credential != nil {
-		setCredential(req.Credential.bridge())
+		// Stored only once FxA and Guardian accepted it (a pass was fetched
+		// with it); a refused one leaves the engine on its previous credential.
+		supplied := req.Credential.bridge()
+		genAt := beginAppCredential(supplied)
 		ctx, cancel := context.WithTimeout(context.Background(), defaultStartTimeout)
-		err = engine.UpdateCredential(ctx, req.Credential.bridge())
+		var adopted bool
+		adopted, err = engine.UpdateCredential(ctx, supplied)
 		cancel()
+		endAppCredential(supplied, genAt, adopted)
 	} else if err == nil && req.Renew {
 		err = engine.RenewNow()
 	}
@@ -648,19 +649,6 @@ func Refresh(raw []byte) Status {
 		cur.secrets = append(cur.secrets, secrets...)
 	}
 	return status(true, "", nil, nil)
-}
-
-// TakeCredential returns the newest refresh token the core holds (obtained
-// by exchanging a session token, or rotated by FxA on refresh) and its
-// sequence number. It is the only call whose reply contains a secret; the
-// app must store it in the Keystore and must not log the reply.
-func TakeCredential() CredentialReply {
-	credMu.Lock()
-	defer credMu.Unlock()
-	if credRefresh == "" {
-		return CredentialReply{OK: false, ErrorCode: ESTATE, Error: "no credential held", Seq: credSeq}
-	}
-	return CredentialReply{OK: true, Seq: credSeq, RefreshToken: credRefresh}
 }
 
 // JSON renders a reply (never fails for these structs).

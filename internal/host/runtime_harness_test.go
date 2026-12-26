@@ -29,7 +29,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -56,20 +55,6 @@ func gateCfg(m *fixture.Mozilla, port int, pass, cred, extra string) string {
 	return fmt.Sprintf(`{"listen_host":"127.0.0.1","listen_port":%d,"socks_username":%q,"socks_password":%q,`+
 		`"mode":"guardian","guardian":{"credential":%s,"endpoint":%q,"server":%q,"dns":[],"start_timeout_ms":20000,"connect_timeout_ms":5000%s}}`,
 		port, gateUser, pass, cred, fixture.GuardianURL, m.ProxyAddr, extra)
-}
-
-// strictKnownBugs turns the characterization tests of known core bugs into
-// hard failures (FOX_HARNESS_STRICT=1). By default they log "KNOWN BUG" and
-// pass, so the harness PR stays green while the bug is open.
-func strictKnownBugs() bool { return os.Getenv("FOX_HARNESS_STRICT") == "1" }
-
-func knownBug(t *testing.T, format string, args ...any) {
-	t.Helper()
-	if strictKnownBugs() {
-		t.Errorf("KNOWN BUG: "+format, args...)
-		return
-	}
-	t.Logf("KNOWN BUG (characterized, not failing; FOX_HARNESS_STRICT=1 to fail): "+format, args...)
 }
 
 // socksHello sends the method offer and returns the chosen method (0xFF =
@@ -193,6 +178,7 @@ func goroutineDump() string {
 // 1. START guardian with the AETHONE gate credentials + exact Status values.
 
 func TestHarnessGateStartGuardianStatus(t *testing.T) {
+	freshProcess(t)
 	m := fixture.New(t)
 	pass := gatePassword(t)
 	seq0 := CurrentStatus().CredentialSeq
@@ -443,6 +429,7 @@ func TestHarnessDataPlaneBulkConcurrent(t *testing.T) {
 // 4. REFRESH shapes not covered elsewhere.
 
 func TestHarnessRefreshShapes(t *testing.T) {
+	freshProcess(t)
 	m := fixture.New(t)
 	pass := gatePassword(t)
 	st := mustStart(t, gateCfg(m, 0, pass, refreshCred(fixture.RefreshToken), ""))
@@ -495,84 +482,86 @@ func TestHarnessRefreshShapes(t *testing.T) {
 // 5. TAKE_CREDENTIAL / credential_seq across FxA rotation and Stop/Start.
 
 func TestHarnessCredentialSeqRotationAndStopStart(t *testing.T) {
+	freshProcess(t)
 	m := fixture.New(t)
 	m.RotateRefresh.Store(true)
 	m.RevokeOnRotate.Store(true)
 	pass := gatePassword(t)
-	base := CurrentStatus().CredentialSeq
 
 	// Start with a bare refresh token: the core must refresh the access
-	// token at FxA, which rotates the refresh token.
+	// token at FxA, which rotates the refresh token. The app's own start
+	// token is never "newest" once FxA handed out a newer one: gen 1.
 	st := mustStart(t, gateCfg(m, 0, pass, refreshCred(fixture.RefreshToken), ""))
 	rot := m.Rotated()
 	if len(rot) != 1 {
 		t.Fatalf("expected one FxA rotation at start, got %v", len(rot))
 	}
-	if st.CredentialSeq != base+2 {
-		t.Fatalf("credential_seq must count initial + rotated token: base %d, got %d", base, st.CredentialSeq)
+	if st.CredentialSeq != 1 || st.Credential.Gen != 1 || !st.Credential.Unacked || st.Credential.AckedGen != 0 {
+		t.Fatalf("after start+rotation want gen 1 unacked: %s", JSON(st))
 	}
 	assertNoSecrets(t, JSON(st), pass, rot[0])
 	cr := TakeCredential()
-	if !cr.OK || cr.RefreshToken != rot[0] || cr.Seq != st.CredentialSeq {
-		t.Fatalf("TakeCredential after rotation: ok=%v seq=%d tokenIsRotated=%v", cr.OK, cr.Seq, cr.RefreshToken == rot[0])
+	if !cr.OK || cr.RefreshToken != rot[0] || cr.Seq != 1 || cr.Gen != 1 || cr.Acked || cr.Instance != st.Instance {
+		t.Fatalf("TakeCredential after rotation: ok=%v gen=%d acked=%v tokenIsRotated=%v", cr.OK, cr.Gen, cr.Acked, cr.RefreshToken == rot[0])
 	}
 	if again := TakeCredential(); again != cr {
 		t.Fatal("TakeCredential must be idempotent")
 	}
 
-	// App swaps in a new credential: +1 for it, +1 for FxA rotating it.
+	// App swaps in a new credential: FxA rotates it at once, so the newest
+	// is the rotation (gen 2), not the app's token.
 	r := Refresh([]byte(`{"credential":` + refreshCred(fixture.RefreshToken2) + `}`))
 	if !r.OK {
 		t.Fatalf("refresh: %s", JSON(r))
 	}
 	rot = m.Rotated()
-	if len(rot) != 2 || r.CredentialSeq != base+4 {
-		t.Fatalf("after swap: rotations %d, seq %d (want base+4=%d)", len(rot), r.CredentialSeq, base+4)
+	if len(rot) != 2 || r.CredentialSeq != 2 || !r.Credential.Unacked {
+		t.Fatalf("after swap: rotations %d, %s", len(rot), JSON(r))
 	}
 	cr = TakeCredential()
-	if !cr.OK || cr.RefreshToken != rot[1] || cr.Seq != base+4 {
-		t.Fatalf("TakeCredential after swap+rotation: seq %d rotated=%v", cr.Seq, cr.RefreshToken == rot[1])
+	if !cr.OK || cr.RefreshToken != rot[1] || cr.Gen != 2 {
+		t.Fatalf("TakeCredential after swap+rotation: gen %d rotated=%v", cr.Gen, cr.RefreshToken == rot[1])
 	}
 	assertNoSecrets(t, JSON(r), rot[0], rot[1])
 
-	// Stop drops the token but keeps the counter (monotonic per process).
+	// Stop keeps the unacknowledged token (M4.2 contract §9.3).
 	sp := Stop()
-	if !sp.OK || sp.State != StateStopped || sp.CredentialSeq != base+4 || sp.Listen != "" || sp.Upstream != nil {
+	if !sp.OK || sp.State != StateStopped || sp.CredentialSeq != 2 || sp.Listen != "" || sp.Upstream != nil || !sp.Credential.Held || !sp.Credential.Unacked {
 		t.Fatalf("stop reply: %s", JSON(sp))
 	}
-	if cr := TakeCredential(); cr.OK || cr.ErrorCode != ESTATE || cr.RefreshToken != "" || cr.Seq != base+4 {
-		t.Fatalf("TakeCredential after Stop: %+v", cr)
+	if cr2 := TakeCredential(); !cr2.OK || cr2.RefreshToken != rot[1] || cr2.Gen != 2 {
+		t.Fatalf("TakeCredential after Stop must still return the unacked token: %+v", cr2.Gen)
 	}
 
-	// The revoked original token no longer starts a session (realistic FxA
-	// rotation); the app must use what TakeCredential handed out.
+	// The revoked original token no longer starts a session; a failed Start
+	// changes nothing that is held (was a known bug in M4.1).
 	s := Start([]byte(gateCfg(m, 0, pass, refreshCred(fixture.RefreshToken), "")))
 	if s.OK || s.ErrorCode != EAUTH || s.State != StateStopped {
 		Stop()
 		t.Fatalf("revoked token must give E_AUTH: %s", JSON(s))
 	}
-	// A failed Start should leave nothing held. Observed: the start
-	// credential is recorded (seq +1) before FxA judged it.
-	failedBump := s.CredentialSeq - (base + 4)
-	if cr := TakeCredential(); cr.OK || failedBump != 0 {
-		knownBug(t, "a failed Start (E_AUTH) still holds its rejected start credential (host.go Start: clearCredential+setCredential before engineStart): TakeCredential ok=%v, seq bumped by %d",
-			cr.OK, failedBump)
+	if s.CredentialSeq != 2 {
+		t.Errorf("a failed Start must not bump credential_seq: %s", JSON(s))
+	}
+	if cr2 := TakeCredential(); !cr2.OK || cr2.RefreshToken != rot[1] || cr2.Gen != 2 {
+		t.Errorf("a failed Start must leave the held token alone: gen %d same=%v", cr2.Gen, cr2.RefreshToken == rot[1])
 	}
 	Stop()
-	base += failedBump
-	// Restart (same process) with the saved token.
+	// ACK what the app stored, then restart (same process) with it.
+	if a := AckCredential([]byte(fmt.Sprintf(`{"instance":%q,"gen":2}`, cr.Instance))); !a.OK || a.Unacked || a.AckedGen != 2 {
+		t.Fatalf("ack: %+v", a)
+	}
 	st = mustStart(t, gateCfg(m, 0, pass, refreshCred(rot[1]), ""))
 	rot = m.Rotated()
 	if len(rot) != 3 {
 		t.Fatalf("rotations %d", len(rot))
 	}
-	// After Stop the core forgot its token, so the start token counts as new
-	// even though the app gave the one it took before: +1, rotation +1.
-	if st.CredentialSeq != base+6 {
-		t.Fatalf("seq after restart %d, want base+6=%d (monotonic within a process)", st.CredentialSeq, base+6)
+	// The start token equals the held one (no bump); the rotation is +1.
+	if st.CredentialSeq != 3 || !st.Credential.Unacked || st.Credential.AckedGen != 2 {
+		t.Fatalf("after restart: %s", JSON(st))
 	}
-	if cr := TakeCredential(); cr.RefreshToken != rot[2] || cr.Seq != base+6 {
-		t.Fatalf("TakeCredential after restart: seq %d", cr.Seq)
+	if cr := TakeCredential(); cr.RefreshToken != rot[2] || cr.Gen != 3 {
+		t.Fatalf("TakeCredential after restart: gen %d", cr.Gen)
 	}
 	c, rep := gateTunnel(t, st.Listen, pass, fixture.EchoHost, 443)
 	if rep != 0 {
@@ -583,18 +572,25 @@ func TestHarnessCredentialSeqRotationAndStopStart(t *testing.T) {
 }
 
 // simulateProcessRestart resets every package-level value a fresh load of
-// libfoxcore.so would start with. In-process this is the closest stand-in for
-// the Android :fox process being killed and relaunched; it cannot prove
-// anything about the JNI layer, the dynamic loader, or the OS reclaiming
-// sockets of a killed process.
+// libfoxcore.so would start with (new instance id, gen 0, nothing held). In
+// process this is the closest stand-in for the Android :fox process being
+// killed and relaunched; it cannot prove anything about the JNI layer, the
+// dynamic loader, or the OS reclaiming sockets of a killed process.
 func simulateProcessRestart() {
 	Stop()
 	mu.Lock()
 	lastErr, lastMode = nil, ""
 	mu.Unlock()
 	credMu.Lock()
-	credSeq, credRefresh, credSecrets = 0, "", nil
+	cs = newCredState()
 	credMu.Unlock()
+}
+
+// freshProcess gives a test the state of a freshly loaded library.
+func freshProcess(t *testing.T) {
+	t.Helper()
+	simulateProcessRestart()
+	t.Cleanup(simulateProcessRestart)
 }
 
 func TestHarnessCredentialSeqAcrossSimulatedProcessRestart(t *testing.T) {
@@ -602,46 +598,46 @@ func TestHarnessCredentialSeqAcrossSimulatedProcessRestart(t *testing.T) {
 	m.RotateRefresh.Store(true)
 	m.RevokeOnRotate.Store(true)
 	pass := gatePassword(t)
-	t.Cleanup(simulateProcessRestart)
+	freshProcess(t)
 
 	// Process 1.
-	simulateProcessRestart()
 	st := mustStart(t, gateCfg(m, 0, pass, refreshCred(fixture.RefreshToken), ""))
-	if st.CredentialSeq != 2 {
-		t.Fatalf("fresh process: initial+rotation must give seq 2, got %d", st.CredentialSeq)
+	if st.CredentialSeq != 1 || len(st.Instance) != 16 {
+		t.Fatalf("fresh process: rotation must give gen 1 and a 16-hex instance: %s", JSON(st))
 	}
-	saved := TakeCredential() // the app stores (seq, token) in the Keystore
+	saved := TakeCredential() // the app stores (instance, gen, token), then ACKs
+	if a := AckCredential([]byte(fmt.Sprintf(`{"instance":%q,"gen":%d}`, saved.Instance, saved.Gen))); !a.OK {
+		t.Fatalf("ack: %+v", a)
+	}
 	// Process dies.
 	simulateProcessRestart()
-	if s := CurrentStatus(); s.CredentialSeq != 0 || s.State != StateStopped {
+	s := CurrentStatus()
+	if s.CredentialSeq != 0 || s.State != StateStopped || s.Instance == saved.Instance || s.Credential.Held {
 		t.Fatalf("fresh process status: %s", JSON(s))
 	}
-	// Process 2 starts from the saved token; FxA rotates it again.
+	// An ACK addressed to the dead process is refused, nothing changes.
+	if a := AckCredential([]byte(fmt.Sprintf(`{"instance":%q,"gen":%d}`, saved.Instance, saved.Gen))); a.OK || a.ErrorCode != ESTATE || a.Detail != DetailInstanceMismatch {
+		t.Fatalf("ack to a dead instance: %+v", a)
+	}
+	// Process 2 starts from the saved token; FxA rotates it again. gen may
+	// collide with process 1's value (both 1): the (instance, gen) pair
+	// tells them apart (was a known bug in M4.1: seq alone was compared).
 	st = mustStart(t, gateCfg(m, 0, pass, refreshCred(saved.RefreshToken), ""))
 	now := TakeCredential()
 	if now.RefreshToken == saved.RefreshToken {
 		t.Fatal("fixture should have rotated the token")
 	}
-	if st.CredentialSeq == saved.Seq {
-		// The contract (docs/CORE-API-2.md §4 credential_seq) tells the app
-		// to compare against "the value the app stored with its last saved
-		// token". That value came from the previous process; the counter is
-		// per process, so it can collide while the token differs, and an app
-		// following the text literally would never take the rotated token
-		// (the saved one is revoked: next start fails with E_AUTH).
-		knownBug(t, "credential_seq is per-process (host.go credSeq) but the contract compares it against a value stored by a previous process: "+
-			"seq %d == stored %d while the held refresh token changed (FxA rotation at start). App must re-take after every Start, or the core needs a per-process epoch.",
-			st.CredentialSeq, saved.Seq)
+	if st.Instance == saved.Instance {
+		t.Fatal("a new process must report a new instance")
 	}
-	// Safe app protocol: after every successful Start take the credential
-	// unconditionally, then compare later statuses against THAT seq.
-	if now.Seq != st.CredentialSeq || !now.OK {
-		t.Fatalf("take after start: %+v vs seq %d", now.Seq, st.CredentialSeq)
+	if !st.Credential.Unacked || now.Instance != st.Instance || now.Gen != st.CredentialSeq || !now.OK {
+		t.Fatalf("take after start in process 2: %+v / %s", now.Gen, JSON(st))
 	}
 }
 
-// Refresh with a credential FxA rejects.
+// Refresh with a credential FxA rejects (both M4.1 known bugs, now strict).
 func TestHarnessRefreshWithRejectedCredential(t *testing.T) {
+	freshProcess(t)
 	m := fixture.New(t)
 	pass := gatePassword(t)
 	st := mustStart(t, gateCfg(m, 0, pass, refreshCred(fixture.RefreshToken), ""))
@@ -651,6 +647,7 @@ func TestHarnessRefreshWithRejectedCredential(t *testing.T) {
 	}
 	defer c.Close()
 	before := TakeCredential()
+	oauth := m.OAuthCalls.Load()
 
 	const bad = "fixture-revoked-refresh-token-9999"
 	r := Refresh([]byte(`{"credential":` + refreshCred(bad) + `}`))
@@ -662,20 +659,27 @@ func TestHarnessRefreshWithRejectedCredential(t *testing.T) {
 	if r.State != StateRunning {
 		t.Fatalf("a refused credential must not stop the session: %s", JSON(r))
 	}
+	if m.OAuthCalls.Load() == oauth {
+		t.Fatal("the bad credential must have been tried at FxA")
+	}
 	echoRoundTrip(t, c, "open tunnel survives a refused credential")
 
 	after := TakeCredential()
-	if after.RefreshToken != before.RefreshToken || after.Seq != before.Seq {
-		knownBug(t, "Refresh stores the new credential before FxA/Guardian accepted it (host.go Refresh: setCredential before engine.UpdateCredential): "+
-			"after E_AUTH, TakeCredential returns the REJECTED token (seq %d -> %d). An app that takes on seq change overwrites its good Keystore token with a dead one.",
-			before.Seq, after.Seq)
+	if after.RefreshToken != before.RefreshToken || after.Gen != before.Gen {
+		t.Errorf("Refresh stored a REJECTED credential: gen %d -> %d", before.Gen, after.Gen)
 	}
-	// Does the engine keep renewing with the good credential?
+	// The engine keeps renewing with the good credential.
+	m.PassTTL.Store(3600)
 	rn := Refresh([]byte(`{"renew":true}`))
-	t.Logf("renew after refused credential: ok=%v code=%s", rn.OK, rn.ErrorCode)
-	if !rn.OK {
-		knownBug(t, "after a refused Refresh credential the engine renews with the refused one (aethone_memauth.go ReplaceAuth sets c.auth before the pass fetch succeeds): renew -> %s", rn.ErrorCode)
+	if !rn.OK || rn.LastError != nil {
+		t.Errorf("after a refused Refresh credential the engine must renew with the previous one: %s", JSON(rn))
 	}
+	c2, rep := gateTunnel(t, st.Listen, pass, fixture.EchoHost, 443)
+	if rep != 0 {
+		t.Fatalf("new tunnel after refused credential: %#x", rep)
+	}
+	echoRoundTrip(t, c2, "new tunnel after refused credential")
+	c2.Close()
 }
 
 // ---------------------------------------------------------------------------
@@ -723,7 +727,7 @@ func TestHarnessStartErrorMapping(t *testing.T) {
 }
 
 // docs/CORE-API-2.md §6 maps "Guardian/FxA HTTP 451" to E_REGION; Guardian
-// 451 is covered in guardian_test.go. FxA 451 is characterized here.
+// 451 is covered in guardian_test.go. FxA 451 (was E_UPSTREAM, M4.2 fix).
 func TestHarnessFxA451Region(t *testing.T) {
 	m := fixture.New(t)
 	m.OAuthStatus.Store(451)
@@ -734,8 +738,8 @@ func TestHarnessFxA451Region(t *testing.T) {
 	if st.OK || st.State != StateStopped {
 		t.Fatalf("must fail stopped: %s", JSON(st))
 	}
-	if st.ErrorCode != EREGION {
-		knownBug(t, "FxA HTTP 451 is classified %s, contract (CORE-API-2.md §6 E_REGION) says E_REGION; bridge.go Classify only knows guardian.ErrRegionUnavailable and fxa has no 451 sentinel", st.ErrorCode)
+	if st.ErrorCode != EREGION || st.LastError == nil || st.LastError.Code != EREGION || st.LastError.Detail != "region" {
+		t.Fatalf("FxA HTTP 451 must be E_REGION/region: %s", JSON(st))
 	}
 }
 
@@ -965,6 +969,7 @@ func TestHarnessShutdownReleasesEverything(t *testing.T) {
 }
 
 func TestHarnessBindFailureIsConfigError(t *testing.T) {
+	freshProcess(t)
 	m := fixture.New(t)
 	pass := gatePassword(t)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -985,7 +990,8 @@ func TestHarnessBindFailureIsConfigError(t *testing.T) {
 	if n := settleGoroutines(g0, 5*time.Second); n > g0 {
 		t.Errorf("engine leaked after bind failure: %d -> %d\n%s", g0, n, goroutineDump())
 	}
-	if cr := TakeCredential(); cr.OK {
-		knownBug(t, "a failed Start (bind failure) leaves the start credential held: TakeCredential ok=%v seq=%d", cr.OK, cr.Seq)
+	// Was a known bug (M4.1): the failed Start's credential stayed held.
+	if cr := TakeCredential(); cr.OK || cr.Gen != 0 || CurrentStatus().Credential.Held {
+		t.Errorf("a failed Start (bind failure) must not hold its start credential: ok=%v gen=%d", cr.OK, cr.Gen)
 	}
 }

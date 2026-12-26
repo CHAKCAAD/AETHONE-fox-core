@@ -67,6 +67,9 @@ type Mozilla struct {
 	RevokeOnRotate atomic.Bool  // with RotateRefresh: the old refresh token stops working
 	OAuthStatus    atomic.Int32 // 0 = normal; otherwise every OAuth request answers this HTTP status
 	ProxyStatus    atomic.Int32 // 0 = normal; otherwise every CONNECT answers this HTTP status
+	// M4.2 credential-contract knobs.
+	AccessTTL  atomic.Int64 // expires_in (s) of every access token FxA hands out; default 3600
+	OAuthDelay atomic.Int64 // ms every OAuth request waits before it is answered, ignoring cancellation (an answer that arrives late)
 
 	// Counters / records.
 	OAuthCalls       atomic.Int32
@@ -92,6 +95,7 @@ func New(t testing.TB) *Mozilla {
 	t.Helper()
 	m := &Mozilla{}
 	m.PassTTL.Store(3600)
+	m.AccessTTL.Store(3600)
 	m.QuotaLimit.Store(50 << 30)
 	m.QuotaRemaining.Store(40 << 30)
 	m.AcceptRefresh.Store(RefreshToken, true)
@@ -124,7 +128,9 @@ func New(t testing.TB) *Mozilla {
 	bridge.SetControlPlaneTransport(roundTripper(m.controlPlane))
 	bridge.SetUpstreamRoots(m.Roots)
 	t.Cleanup(func() {
-		bridge.SetControlPlaneTransport(nil)
+		// Never restore the real control-plane transport in a test binary:
+		// an engine goroutine that outlives its test must not reach Mozilla.
+		bridge.SetControlPlaneTransport(DenyAll)
 		bridge.SetUpstreamRoots(nil)
 		srv.Close()
 		_ = echo.Close()
@@ -133,6 +139,14 @@ func New(t testing.TB) *Mozilla {
 }
 
 type roundTripper func(*http.Request) (*http.Response, error)
+
+// DenyAll is a control-plane transport that answers every request with an
+// error and never opens a connection. Test binaries install it (TestMain,
+// fixture cleanup) so no code path can reach a real Mozilla host
+// (FxA, Guardian, Remote Settings) — not even with a made-up token.
+var DenyAll http.RoundTripper = roundTripper(func(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("fixture: control-plane request outside a fixture refused: %s %s", r.Method, r.URL.Redacted())
+})
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
@@ -164,6 +178,10 @@ func (m *Mozilla) controlPlane(r *http.Request) (*http.Response, error) {
 	switch {
 	case r.URL.String() == OAuthURL && r.Method == http.MethodPost:
 		m.OAuthCalls.Add(1)
+		if d := m.OAuthDelay.Load(); d > 0 {
+			time.Sleep(time.Duration(d) * time.Millisecond)
+		}
+		ttl := strconv.FormatInt(m.AccessTTL.Load(), 10)
 		var p map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			return resp(r, 400, `{"errno":107,"message":"bad json"}`, nil), nil
@@ -189,15 +207,15 @@ func (m *Mozilla) controlPlane(r *http.Request) (*http.Response, error) {
 				m.mu.Lock()
 				m.rotated = append(m.rotated, nrt)
 				m.mu.Unlock()
-				return resp(r, 200, `{"access_token":"fixture-access-`+rt+`","refresh_token":"`+nrt+`","expires_in":3600,"scope":"profile","token_type":"bearer"}`, nil), nil
+				return resp(r, 200, `{"access_token":"fixture-access-`+rt+`","refresh_token":"`+nrt+`","expires_in":`+ttl+`,"scope":"profile","token_type":"bearer"}`, nil), nil
 			}
-			return resp(r, 200, `{"access_token":"fixture-access-`+rt+`","expires_in":3600,"scope":"profile","token_type":"bearer"}`, nil), nil
+			return resp(r, 200, `{"access_token":"fixture-access-`+rt+`","expires_in":`+ttl+`,"scope":"profile","token_type":"bearer"}`, nil), nil
 		case "fxa-credentials":
 			if !strings.HasPrefix(r.Header.Get("Authorization"), "Hawk ") {
 				return resp(r, 401, `{"errno":110,"message":"missing hawk"}`, nil), nil
 			}
 			m.SessionExchanges.Add(1)
-			return resp(r, 200, `{"access_token":"fixture-access-session","refresh_token":"`+SessionRefresh+`","expires_in":3600,"scope":"profile","token_type":"bearer"}`, nil), nil
+			return resp(r, 200, `{"access_token":"fixture-access-session","refresh_token":"`+SessionRefresh+`","expires_in":`+ttl+`,"scope":"profile","token_type":"bearer"}`, nil), nil
 		}
 		return resp(r, 400, `{"errno":107}`, nil), nil
 	case r.URL.Host == strings.TrimPrefix(GuardianURL, "https://") && (r.URL.Path == "/api/v1/fpn/token" || r.URL.Path == "//api/v1/fpn/token"):
