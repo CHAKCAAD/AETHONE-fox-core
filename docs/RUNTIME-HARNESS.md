@@ -1,6 +1,7 @@
 # Runtime harness — core_api 2 against a fake Mozilla
 
-Status: test-only, branch `m4.1-runtime-harness`. Nothing here is linked into
+Status: test-only, branch `m4.1-runtime-harness`; all known bugs fixed and
+the harness strict on `m4.2-credential`. Nothing here is linked into
 `libfoxcore.so`; no real Mozilla account and no real Mozilla traffic is used.
 
 ## 1. What runs
@@ -18,14 +19,26 @@ Status: test-only, branch `m4.1-runtime-harness`. Nothing here is linked into
 
 Fixture knobs added for the harness: `RotateRefresh` / `RevokeOnRotate` (FxA
 refresh-token rotation), `OAuthStatus` (force an FxA HTTP status),
-`ProxyStatus` (force a CONNECT status), `Rotated()`.
+`ProxyStatus` (force a CONNECT status), `Rotated()`; M4.2: `AccessTTL`
+(access-token lifetime, to force refreshes), `OAuthDelay` (an FxA answer that
+arrives late, after Stop), `DenyAll`.
+
+Network safety (M4.2): `internal/host` has a `TestMain` that installs
+`fixture.DenyAll` as the control-plane transport before any test runs, and the
+fixture's cleanup re-installs `DenyAll` instead of the real transport, so an
+engine goroutine that outlives its test cannot reach a real Mozilla host. A
+non-default transport also disables upstream's direct-HTTP/2 OAuth retry,
+the renewal tunnel and Guardian's alternate token routes (all gated on
+`controlplane.UsesDefaultTransport()`). Every guardian test passes
+`endpoint=https://guardian.fixture.invalid` and `server=<fixture proxy>`, so
+the Remote Settings server list is never fetched.
 
 Run: `go test -count=1 -run Harness -v ./internal/host/`
 (CI runs it as part of `go test -race ./...` in `release-core.yml` → `test`).
 
-`FOX_HARNESS_STRICT=1` turns the "KNOWN BUG" characterizations (§3) into
-failures. Default: they log and pass, so CI stays meaningful while the bugs
-are open.
+M4.2: the "KNOWN BUG" soft path and `FOX_HARNESS_STRICT` are gone; every
+§3 finding is fixed and asserted strictly (§3 keeps the history). The
+credential-contract tests are in `internal/host/credential_test.go`.
 
 ## 2. Coverage (beyond `guardian_test.go`, which is not duplicated)
 
@@ -35,18 +48,26 @@ are open.
 | `TestHarnessSocksAuthGate` | RFC 1929: wrong/case-changed/prefix/suffix password, wrong/case user, PLEN 0, no-auth-only (0xFF), GSSAPI-only, SOCKS4 all refused and closed; no-auth+userpass picks userpass; rejected clients never reach Mozilla; `AuthFailed` counts |
 | `TestHarnessDataPlaneBulkConcurrent` | 4 concurrent tunnels × 1 MiB random data, SHA-256-exact round trip, over HTTP/2 and HTTP/1.1 CONNECT; authority sent unresolved |
 | `TestHarnessRefreshShapes` | same-token refresh (seq unchanged, tunnel kept), combined `network_changed+renew`, malformed requests → `E_CONFIG` without touching the session |
-| `TestHarnessCredentialSeqRotationAndStopStart` | seq counts initial token + FxA rotation; TakeCredential returns the rotated token, idempotent; swap + rotation; Stop drops the token but keeps the counter; revoked token → `E_AUTH`; same-process restart |
-| `TestHarnessCredentialSeqAcrossSimulatedProcessRestart` | resets package state as a fresh `dlopen` would; shows the cross-process seq collision (§3.3) and the safe app protocol |
-| `TestHarnessRefreshWithRejectedCredential` | refused Refresh credential → `E_AUTH`, session and open tunnel survive; characterizes §3.1/§3.2 |
+| `TestHarnessCredentialSeqRotationAndStopStart` | gen counts FxA outputs (the app's own start token is not newest once FxA rotated it); TakeCredential returns the rotated token, idempotent; swap + rotation; **Stop keeps the unacked token**; revoked token → `E_AUTH` and a failed Start changes nothing held; ACK; same-process restart with the same token does not bump gen |
+| `TestHarnessCredentialSeqAcrossSimulatedProcessRestart` | resets package state as a fresh `dlopen` would (new instance, gen 0); ACK to the dead instance → `instance_mismatch`; `(instance, gen)` disambiguates the gen collision of §3.3 |
+| `TestHarnessRefreshWithRejectedCredential` | refused Refresh credential → `E_AUTH`, session and open tunnel survive, held token unchanged (§3.1), the next renew works with the previous credential and new tunnels open (§3.2) |
 | `TestHarnessStartErrorMapping` | FxA 401 → `E_AUTH`; FxA 500 / session-exchange 503 → `E_UPSTREAM`; Guardian persistent 401 → `E_AUTH`; Guardian 500/503 → `E_UPSTREAM` (after ~15.5 s of upstream retries); pass with `X-Quota-Remaining: 0` → `E_QUOTA` with quota; no CONNECT on control-plane failure |
-| `TestHarnessFxA451Region` | characterizes §3.4 |
+| `TestHarnessFxA451Region` | FxA 451 → `E_REGION`, detail `region` (§3.4) |
 | `TestHarnessRuntimeErrorMappingAndRecovery` | renewal while running: Guardian 429/451/403/500 → `E_QUOTA`/`E_REGION`/`E_AUTH`/`E_UPSTREAM`, session keeps running, open tunnel keeps working, `last_error` set then cleared by a good renewal |
 | `TestHarnessConnectRefusalReplies` | proxy 403/407/502 → SOCKS REP `0x02` (contract), 503 → `0x02` (observed; contract only says "not success"); session survives |
 | `TestHarnessStartTimeout` | `start_timeout_ms=1500` against a TCP blackhole returns in ~1.5 s, `E_UPSTREAM` (detail `unreachable`), not stuck in `starting`, no goroutine leak once the abandoned dial ends |
 | `TestHarnessShutdownReleasesEverything` | fixed `listen_port`; Stop closes tunnels, idle and half-open clients; port re-bindable; goroutines back to baseline; 15 start/stop cycles on the same port without growth |
-| `TestHarnessBindFailureIsConfigError` | busy port → `E_CONFIG`, engine opened before the bind is closed (no leak); characterizes §3.5 |
+| `TestHarnessBindFailureIsConfigError` | busy port → `E_CONFIG`, engine opened before the bind is closed (no leak); nothing held afterwards (§3.5) |
 
-## 3. Findings (characterized by the harness)
+## 3. Findings (characterized by the M4.1 harness; all FIXED in M4.2)
+
+Fixes on `m4.2-credential`: 1 → `Refresh` stages the app credential and
+stores it only when `UpdateCredential` adopted it; 2 → `ReplaceAuth` fetches
+the pass with the new auth before assigning `c.auth`; 3 → per-process
+`instance` + `gen` (CORE-API-2 §9); 4 → `bridge.Classify`/`FailureCode` map
+FxA 451 to `E_REGION`/`region`; 5 → the start token is staged and stored only
+on success. Also: gen no longer increments on a Start with the held token,
+`guardian.country` must be two ASCII letters, `redact` never splits UTF-8.
 
 1. **Refresh stores an unverified credential.** `host.go` `Refresh` calls
    `setCredential` (line 631) before `engine.UpdateCredential` (line 633). When
