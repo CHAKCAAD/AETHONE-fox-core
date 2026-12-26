@@ -61,6 +61,12 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 ./...
+      - name: vendored Arman engine (UPSTREAM.json hashes, vet, upstream tests)
+        run: |
+          go run ./tools/upstreamcheck
+          cd third_party/arman/core
+          go vet ./...
+          go test -count=1 ./...
       - name: no private keys in tree
         run: |
           if git grep -lE 'BEGIN (EC |ENCRYPTED )?PRIVATE KEY' -- . ; then
@@ -149,6 +155,7 @@ jobs:
           done
           /tmp/foxsign manifest -key-id "$KEY_ID" -serial "$SERIAL" -version "$VERSION" \
             -expires-days "$DAYS" -min-api "$MIN_API" -min-app "$MIN_APP" \
+            -core-api "$(sed -n 's/^const APILevel = \([0-9]*\)$/\1/p' internal/host/host.go)" \
             -base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" \
             -repo "https://github.com/$GITHUB_REPOSITORY" -commit "$GITHUB_SHA" \
             -upstream "armanlife/arman-vpn-client@$(jq -r .upstream.commit UPSTREAM.json)" \

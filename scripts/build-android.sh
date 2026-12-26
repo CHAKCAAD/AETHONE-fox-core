@@ -17,6 +17,10 @@
 #                     "sysroot" (system clang + lld against the NDK sysroot;
 #                     used on hosts the NDK has no prebuilt toolchain for, e.g.
 #                     linux-aarch64 sandboxes. Not the release path.)
+#                     "zig" (ZIG=/path/to/zig, zig cc = clang+lld, against the
+#                     NDK sysroot through a ZIG_LIBC file; for hosts with
+#                     neither an NDK prebuilt nor a system clang. EVALUATION
+#                     ONLY, not the release path.)
 #
 # Output: dist/<abi>/libfoxcore.so, then tools/elfcheck gates it (16 KB PT_LOAD
 # alignment, no TEXTREL, DT_NEEDED allow-list, JNI exports).
@@ -30,10 +34,10 @@ NDK="${ANDROID_NDK_HOME:?ANDROID_NDK_HOME not set}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 case "$ABI" in
-  arm64-v8a)   GOARCH=arm64; GOARM=;  TRIPLE=aarch64-linux-android ;;
-  armeabi-v7a) GOARCH=arm;   GOARM=7; TRIPLE=armv7a-linux-androideabi ;;
-  x86_64)      GOARCH=amd64; GOARM=;  TRIPLE=x86_64-linux-android ;;
-  x86)         GOARCH=386;   GOARM=;  TRIPLE=i686-linux-android ;;
+  arm64-v8a)   GOARCH=arm64; GOARM=;  TRIPLE=aarch64-linux-android;    TRIPLE_LIB=aarch64-linux-android; ZIG_TARGET=aarch64-linux-android ;;
+  armeabi-v7a) GOARCH=arm;   GOARM=7; TRIPLE=armv7a-linux-androideabi; TRIPLE_LIB=arm-linux-androideabi; ZIG_TARGET=arm-linux-androideabi ;;
+  x86_64)      GOARCH=amd64; GOARM=;  TRIPLE=x86_64-linux-android;     TRIPLE_LIB=x86_64-linux-android;  ZIG_TARGET=x86_64-linux-android ;;
+  x86)         GOARCH=386;   GOARM=;  TRIPLE=i686-linux-android;       TRIPLE_LIB=i686-linux-android;    ZIG_TARGET=x86-linux-android ;;
   *) echo "unknown ABI $ABI" >&2; exit 2 ;;
 esac
 
@@ -49,6 +53,26 @@ if [ "$MODE" = "ndk" ]; then
   CC="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/${TRIPLE}${API}-clang"
   EXTRA_CFLAGS=""
   EXTRA_LDFLAGS=""
+elif [ "$MODE" = "zig" ]; then
+  ZIG="${ZIG:?ZIG=/path/to/zig}"
+  SYSROOT="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/sysroot | head -1)"
+  # A fixed path: the wrapper's path ends up in the build, and a random one
+  # would break the byte-for-byte reproducibility check.
+  WORK="$ROOT/out/zigcc-$ABI"
+  mkdir -p "$WORK"
+  LIBDIR="$SYSROOT/usr/lib/$TRIPLE_LIB/$API"
+  printf 'include_dir=%s\nsys_include_dir=%s\ncrt_dir=%s\ncc_dir=%s\nmsvc_lib_dir=\nkernel32_lib_dir=\ndarwin_sdk_dir=\n' \
+    "$SYSROOT/usr/include" "$SYSROOT/usr/include/$TRIPLE_LIB" "$LIBDIR" "$LIBDIR" > "$WORK/libc.txt"
+  cat > "$WORK/cc" <<EOS
+#!/bin/sh
+ZIG_LIBC=$WORK/libc.txt exec "$ZIG" cc -target $ZIG_TARGET.$API -fno-sanitize=all -L$LIBDIR -L$SYSROOT/usr/lib/$TRIPLE_LIB "\$@"
+EOS
+  chmod +x "$WORK/cc"
+  CC="$WORK/cc"
+  EXTRA_CFLAGS=""
+  # zig's driver does not apply Go's "-s" to the C objects' DWARF, whose
+  # temp-dir paths would make the output differ from build to build.
+  EXTRA_LDFLAGS="-Wl,--strip-debug"
 else
   SYSROOT="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/sysroot | head -1)"
   RTDIR="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/lib/clang/*/lib/linux | head -1)"
