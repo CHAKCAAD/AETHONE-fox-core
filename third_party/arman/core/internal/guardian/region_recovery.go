@@ -71,7 +71,7 @@ func do(req *http.Request) (*http.Response, error) {
 	// handler. Try that direct route first, so no relay is needed, and fall
 	// back to the configured recovery only if it is still refused. It is no
 	// use when the request did not arrive at all: the path is not the issue.
-	if refused {
+	if refused && DoubledPathRetryEnabled() { // AETHONE adaptation: switchable (aethone_options.go)
 		if direct, ok := doubledPathRequest(req); ok {
 			doubled, doubledErr := controlplane.Do(direct)
 			if doubledErr == nil && doubled != nil {

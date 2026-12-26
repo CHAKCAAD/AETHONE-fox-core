@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "upstream": {
     "name": "Arman VPN client",
     "repo": "https://github.com/armanlife/arman-vpn-client",
@@ -7,17 +7,1394 @@
     "tag": "v1.0.24",
     "commit": "dbceb19e266d6e771a42dd1f144bc6d3a4e39dcc",
     "tree": "3f5272ad22fa106463948cf5cbf770f6883f44d0",
-    "commit_date": "2026-12-09T21:12:16Z",
-    "reviewed_head_note": "Upstream main d42be7573ae36d512dd178b54b61304174a53c3e (2026-12-15, 'Merge pull requests #62, #79, #97, #108, #118 and #155') is a merge whose tree is IDENTICAL to v1.0.24 (same tree 3f5272ad…; git diff dbceb19 d42be75 is empty). The pin is the tagged release commit dbceb19e."
+    "reviewed_head_note": "Upstream main d42be7573ae36d512dd178b54b61304174a53c3e has a tree identical to v1.0.24 (3f5272ad...); the pin is the tagged release commit."
   },
-  "not_an_upstream": [
+  "layout": "third_party/arman/core is a nested Go module whose module path is upstream's (github.com/armanlife/arman-vpn-client/core), wired in with a go.mod replace directive, so every upstream file is byte-identical and keeps its import paths. Only aethonebridge/ (AETHONE glue) is imported by this repository; Go's internal-package rule requires it to live inside the vendored module.",
+  "statuses": {
+    "added": "file that does not exist upstream (AETHONE-original, GPL-3.0-only)",
+    "modified": "upstream file changed by AETHONE; reason given; upstream_sha256 is the original",
+    "verbatim": "byte-identical to `git show \u003ccommit\u003e:\u003cupstream_path\u003e`"
+  },
+  "excluded": [
     {
-      "name": "DicodePing fox-helper",
-      "repo": "https://github.com/mcodersir/dicodePing",
-      "reason": "Vendored copy of Arman core (its own UPSTREAM.json pins Arman v1.0.24 dbceb19e). Not an independent source; not used."
+      "pattern": "core/internal/{firefoxtls,securefile,logx,hellosplit,egress,resolver,controlplane,fxa,accounts,evasion,netstate,guardian,routing,serverlist,proxy}/*_windows*.go",
+      "reason": "Windows code is out of scope (Android/Linux core)"
+    },
+    {
+      "pattern": "core/internal/*/*_darwin*.go",
+      "reason": "macOS desktop code is out of scope"
+    },
+    {
+      "pattern": "core/internal/proxy/socks_udp_test.go",
+      "reason": "test imports core/internal/tun, which is not vendored (AETHONE's zeptun is the TUN)"
+    },
+    {
+      "pattern": "core/internal/{warp,tun,tunapi,tunservice,tunstack,wfp,desktop,service,signinproxy,update,appimage,config,netcheck,portowner,signing,sysinfo,version}/**, core/mobile, core/cmd, app/**",
+      "reason": "not needed by the Guardian engine: WARP, TUN, desktop program, dashboard/service, sign-in proxy (planned for the Android WebView milestone), updater, Flutter app"
     }
   ],
-  "vendored_files": [],
-  "vendored_files_note": "Milestone 1 (proof of concept) vendors NO upstream code yet: cmd/libfoxcore, internal/host, internal/socks5, internal/manifest and tools/* are original to this repository. When protocol code is vendored (planned: core/internal/{fxa,guardian,controlplane,firefoxtls,hellosplit,resolver,serverlist,proxy (minus WARP/TUN/desktop),accounts (policy),logx,securefile}), every file is copied verbatim from the pinned commit into upstream/arman/ and listed here with path, upstream sha256 and local sha256; any modification is listed under 'adaptations' with a reason, and CI re-checks the hashes.",
-  "adaptations": []
+  "files": [
+    {
+      "path": "LICENSE",
+      "status": "verbatim",
+      "upstream_path": "LICENSE",
+      "upstream_sha256": "e57f1c320b8cf8798a7d2ff83a6f9e06a33a03585f6e065fea97f1d86db84052",
+      "local_sha256": "e57f1c320b8cf8798a7d2ff83a6f9e06a33a03585f6e065fea97f1d86db84052"
+    },
+    {
+      "path": "aethonebridge/bridge.go",
+      "status": "added",
+      "local_sha256": "e03a9502d1d9c2d5eda703f101e8855670ba80f13bc5226cb12af2587ef330cd",
+      "reason": "AETHONE glue: Start/OpenTunnel/UpdateCredential/RenewNow/NetworkChanged/Status/Classify over the vendored engine"
+    },
+    {
+      "path": "go.mod",
+      "status": "modified",
+      "upstream_path": "core/go.mod",
+      "upstream_sha256": "776a441ec757faa2b0ed6886468cc20c049d097895b3787beaa610b6879a735c",
+      "local_sha256": "dfd28958d3d2e427944c6e5e60c0382df1b0edd9178de2f3c4e12a2f4ce59c5b",
+      "reason": "reduced to the vendored packages' requirements (upstream go.mod also requires sing-tun, gvisor, systray, winio, winres, x/term, x/mobile)"
+    },
+    {
+      "path": "go.sum",
+      "status": "modified",
+      "upstream_path": "core/go.sum",
+      "upstream_sha256": "34b2d86398b551bca29e404d94f8081c4c26bc4a7af4117e0ddcbcfcd1df3724",
+      "local_sha256": "21c98a3ec8e1671a8840e81665d4e934b9c95a5164b804eb6ad11264e690066b",
+      "reason": "go mod tidy of the reduced go.mod"
+    },
+    {
+      "path": "internal/accounts/accounts_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/accounts/accounts_test.go",
+      "upstream_sha256": "f9d6cfc60b2a5fe1bdb18ad458b52dc48eff6d16ef675152b920dc7ce611f8d6",
+      "local_sha256": "f9d6cfc60b2a5fe1bdb18ad458b52dc48eff6d16ef675152b920dc7ce611f8d6"
+    },
+    {
+      "path": "internal/accounts/damaged_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/accounts/damaged_test.go",
+      "upstream_sha256": "15330ee0c8888734d20e1779908428bc41627e520750565f8294f04693afe1e8",
+      "local_sha256": "15330ee0c8888734d20e1779908428bc41627e520750565f8294f04693afe1e8"
+    },
+    {
+      "path": "internal/accounts/manager.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/accounts/manager.go",
+      "upstream_sha256": "1404c576f55aea2961e3800c46c263481c2c486dccda79919adef38e8aa1cb17",
+      "local_sha256": "1404c576f55aea2961e3800c46c263481c2c486dccda79919adef38e8aa1cb17"
+    },
+    {
+      "path": "internal/accounts/password.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/accounts/password.go",
+      "upstream_sha256": "790ad3cdb2acaf58b341114bfb0ed1c72bf8ab127ad320e603eb710cd0d1019d",
+      "local_sha256": "790ad3cdb2acaf58b341114bfb0ed1c72bf8ab127ad320e603eb710cd0d1019d"
+    },
+    {
+      "path": "internal/accounts/password_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/accounts/password_test.go",
+      "upstream_sha256": "1080d3aae0073f12f708e92478c8ed8cbd031cc5c1d55ff12734bda606674f4e",
+      "local_sha256": "1080d3aae0073f12f708e92478c8ed8cbd031cc5c1d55ff12734bda606674f4e"
+    },
+    {
+      "path": "internal/accounts/store.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/accounts/store.go",
+      "upstream_sha256": "1be3cf9a8fb5ff1d482334d674c46f182cfdf027d0a7cf4f94f8772d1219ac86",
+      "local_sha256": "1be3cf9a8fb5ff1d482334d674c46f182cfdf027d0a7cf4f94f8772d1219ac86"
+    },
+    {
+      "path": "internal/accounts/store_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/accounts/store_test.go",
+      "upstream_sha256": "f6adb56606e05be913f02ece516301378b8cf82162591a927495198e61b39d77",
+      "local_sha256": "f6adb56606e05be913f02ece516301378b8cf82162591a927495198e61b39d77"
+    },
+    {
+      "path": "internal/controlplane/client.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/controlplane/client.go",
+      "upstream_sha256": "e3e1eadf78dc1100e29aa49293d1bc150e2b0ba9407fc449da12753a72d2fddc",
+      "local_sha256": "e3e1eadf78dc1100e29aa49293d1bc150e2b0ba9407fc449da12753a72d2fddc"
+    },
+    {
+      "path": "internal/controlplane/client_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/controlplane/client_test.go",
+      "upstream_sha256": "59f0c5b68cd74a16bf6ad460929282535bdae5187417966e1cfde110a0da783d",
+      "local_sha256": "59f0c5b68cd74a16bf6ad460929282535bdae5187417966e1cfde110a0da783d"
+    },
+    {
+      "path": "internal/controlplane/headers.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/controlplane/headers.go",
+      "upstream_sha256": "276cd5fd54b60f3917356d40716bb196a5ca921881eb1521756fc8cdb1ad41dc",
+      "local_sha256": "276cd5fd54b60f3917356d40716bb196a5ca921881eb1521756fc8cdb1ad41dc"
+    },
+    {
+      "path": "internal/controlplane/headers_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/controlplane/headers_test.go",
+      "upstream_sha256": "960eb59760335cfb1778ad8e679b72b6da8ff8be55eb98adfe8e3ca1c567353d",
+      "local_sha256": "960eb59760335cfb1778ad8e679b72b6da8ff8be55eb98adfe8e3ca1c567353d"
+    },
+    {
+      "path": "internal/controlplane/tunnel.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/controlplane/tunnel.go",
+      "upstream_sha256": "da32b1926fa321374949b5b649d9826616dafdff120f5c8a393714abf7814adb",
+      "local_sha256": "da32b1926fa321374949b5b649d9826616dafdff120f5c8a393714abf7814adb"
+    },
+    {
+      "path": "internal/controlplane/tunnel_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/controlplane/tunnel_test.go",
+      "upstream_sha256": "e0a0ffb719793d975b7ebe8c2f0e8ff1b8a096d6b5638c379d7ce571bff06b60",
+      "local_sha256": "e0a0ffb719793d975b7ebe8c2f0e8ff1b8a096d6b5638c379d7ce571bff06b60"
+    },
+    {
+      "path": "internal/egress/egress.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/egress.go",
+      "upstream_sha256": "0e224953495215dec7b9d735a082445819dbaa20fdb5e06c1d4d3a10fb50fc6a",
+      "local_sha256": "0e224953495215dec7b9d735a082445819dbaa20fdb5e06c1d4d3a10fb50fc6a"
+    },
+    {
+      "path": "internal/egress/egress_linux.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/egress_linux.go",
+      "upstream_sha256": "42d3e37ea86ab623470c7e535a749c1429f18252e8621f33f1c5d8f8727102d0",
+      "local_sha256": "42d3e37ea86ab623470c7e535a749c1429f18252e8621f33f1c5d8f8727102d0"
+    },
+    {
+      "path": "internal/egress/egress_linux_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/egress_linux_test.go",
+      "upstream_sha256": "682c1ebb2bc0a314101d65be43bddcf97ed27422ceea536a5f5105d62c49181c",
+      "local_sha256": "682c1ebb2bc0a314101d65be43bddcf97ed27422ceea536a5f5105d62c49181c"
+    },
+    {
+      "path": "internal/egress/egress_other.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/egress_other.go",
+      "upstream_sha256": "9bda1b73e7257924ad54707cc238b87a2b6d6194a9f65d4c67de9552afd9f180",
+      "local_sha256": "9bda1b73e7257924ad54707cc238b87a2b6d6194a9f65d4c67de9552afd9f180"
+    },
+    {
+      "path": "internal/egress/egress_unix.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/egress_unix.go",
+      "upstream_sha256": "050cdd2c037399e52e2713c293d30603ccdafc9ef7c84365b78b40326087633f",
+      "local_sha256": "050cdd2c037399e52e2713c293d30603ccdafc9ef7c84365b78b40326087633f"
+    },
+    {
+      "path": "internal/egress/localhost_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/localhost_test.go",
+      "upstream_sha256": "4300706190ffeb2e50e257fa3cc801b52754e8f8755b65e02861f567818f0eec",
+      "local_sha256": "4300706190ffeb2e50e257fa3cc801b52754e8f8755b65e02861f567818f0eec"
+    },
+    {
+      "path": "internal/egress/own_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/own_test.go",
+      "upstream_sha256": "5bc5ae564854044f4ac274296af26bbfe8d6b854e5eee34e04c45c398d86d120",
+      "local_sha256": "5bc5ae564854044f4ac274296af26bbfe8d6b854e5eee34e04c45c398d86d120"
+    },
+    {
+      "path": "internal/egress/routes.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/egress/routes.go",
+      "upstream_sha256": "f592813f583f68247caeb7f3788eddd1a4a328142dc80f48b46bf6eec56ceaea",
+      "local_sha256": "f592813f583f68247caeb7f3788eddd1a4a328142dc80f48b46bf6eec56ceaea"
+    },
+    {
+      "path": "internal/evasion/addresses.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/evasion/addresses.go",
+      "upstream_sha256": "706ad0948d42d620ac28694f51bc2a9fc9a9a486ef1b7c0a5236ca13a38fc203",
+      "local_sha256": "706ad0948d42d620ac28694f51bc2a9fc9a9a486ef1b7c0a5236ca13a38fc203"
+    },
+    {
+      "path": "internal/evasion/addresses_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/evasion/addresses_test.go",
+      "upstream_sha256": "cf2ba1a377e78a71a5c70730dd4ae24ec0938350820de0071113d821ef04d267",
+      "local_sha256": "cf2ba1a377e78a71a5c70730dd4ae24ec0938350820de0071113d821ef04d267"
+    },
+    {
+      "path": "internal/evasion/evasion.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/evasion/evasion.go",
+      "upstream_sha256": "57d2b4f06c7583bc1adbce4cfc3f877598652bd1f2638cd445eda135e419319c",
+      "local_sha256": "57d2b4f06c7583bc1adbce4cfc3f877598652bd1f2638cd445eda135e419319c"
+    },
+    {
+      "path": "internal/evasion/relay.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/evasion/relay.go",
+      "upstream_sha256": "6cda3baa5c602ab4a2c80f03e8dab71692fa6413100f2d23f57a6255775562a4",
+      "local_sha256": "6cda3baa5c602ab4a2c80f03e8dab71692fa6413100f2d23f57a6255775562a4"
+    },
+    {
+      "path": "internal/evasion/relay_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/evasion/relay_test.go",
+      "upstream_sha256": "c989fe5457f27a620cf6ca7b29f413ed07c509ae2aa622e870139ee42ff59df0",
+      "local_sha256": "c989fe5457f27a620cf6ca7b29f413ed07c509ae2aa622e870139ee42ff59df0"
+    },
+    {
+      "path": "internal/evasion/warp.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/evasion/warp.go",
+      "upstream_sha256": "1dbb6bb1f31f5bf4aa15d340da51cdd2d9618ea6dca9fdc856a94edf17bc7bb8",
+      "local_sha256": "1dbb6bb1f31f5bf4aa15d340da51cdd2d9618ea6dca9fdc856a94edf17bc7bb8"
+    },
+    {
+      "path": "internal/evasion/warp_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/evasion/warp_test.go",
+      "upstream_sha256": "af0828a12bba13b99f9b400f7ce163eb762c5029886d9b3d23fd12276c6a3252",
+      "local_sha256": "af0828a12bba13b99f9b400f7ce163eb762c5029886d9b3d23fd12276c6a3252"
+    },
+    {
+      "path": "internal/firefoxtls/firefoxtls.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/firefoxtls/firefoxtls.go",
+      "upstream_sha256": "b7c11dbf753de29929ab0f151693792f0815786cb08ab84e3026b2dbec17f675",
+      "local_sha256": "b7c11dbf753de29929ab0f151693792f0815786cb08ab84e3026b2dbec17f675"
+    },
+    {
+      "path": "internal/fxa/challenge.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/challenge.go",
+      "upstream_sha256": "299cfedc7b5a29ad320769ef27dfb46845e3160885728910a7ffc52e510591f0",
+      "local_sha256": "299cfedc7b5a29ad320769ef27dfb46845e3160885728910a7ffc52e510591f0"
+    },
+    {
+      "path": "internal/fxa/challenge_cookies_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/challenge_cookies_test.go",
+      "upstream_sha256": "fa6899fa7ba01d3173a79795a6059d76294fa97e4f579c9ed884a6caded2913c",
+      "local_sha256": "fa6899fa7ba01d3173a79795a6059d76294fa97e4f579c9ed884a6caded2913c"
+    },
+    {
+      "path": "internal/fxa/challenge_e2e_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/challenge_e2e_test.go",
+      "upstream_sha256": "d0b5eaa1c57dcd4c291841151799d81931927d31392533e6cbfdf1418a342602",
+      "local_sha256": "d0b5eaa1c57dcd4c291841151799d81931927d31392533e6cbfdf1418a342602"
+    },
+    {
+      "path": "internal/fxa/challenge_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/challenge_test.go",
+      "upstream_sha256": "35d594c5070a693098239603be4ceae6db3d5a452664378906a03489583d70c4",
+      "local_sha256": "35d594c5070a693098239603be4ceae6db3d5a452664378906a03489583d70c4"
+    },
+    {
+      "path": "internal/fxa/device.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/device.go",
+      "upstream_sha256": "6df0a3a54ff921b7065b80492d947f89e52d58737a7f9493cd342fe17b73ccef",
+      "local_sha256": "6df0a3a54ff921b7065b80492d947f89e52d58737a7f9493cd342fe17b73ccef"
+    },
+    {
+      "path": "internal/fxa/device_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/device_test.go",
+      "upstream_sha256": "f793589dbe01dd118271ef0f6f0ccd2314566166f5264862c418d376c499a297",
+      "local_sha256": "f793589dbe01dd118271ef0f6f0ccd2314566166f5264862c418d376c499a297"
+    },
+    {
+      "path": "internal/fxa/fxa.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/fxa.go",
+      "upstream_sha256": "79d7f380448b75c61e450896443294b19dc2c35a420e893939a9ad868a3f80bf",
+      "local_sha256": "79d7f380448b75c61e450896443294b19dc2c35a420e893939a9ad868a3f80bf"
+    },
+    {
+      "path": "internal/fxa/fxa_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/fxa_test.go",
+      "upstream_sha256": "fe140865937229ff4f9c150d069d1f1d59212522f4516565aeeb3910fdf2a4b8",
+      "local_sha256": "fe140865937229ff4f9c150d069d1f1d59212522f4516565aeeb3910fdf2a4b8"
+    },
+    {
+      "path": "internal/fxa/hawk.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/hawk.go",
+      "upstream_sha256": "5c4e4e76245248f8721ee2e310aab89be74c4404930f91616335e51e90287cdc",
+      "local_sha256": "5c4e4e76245248f8721ee2e310aab89be74c4404930f91616335e51e90287cdc"
+    },
+    {
+      "path": "internal/fxa/live_oauth_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/live_oauth_test.go",
+      "upstream_sha256": "ec1b8348dc0446796b38cfe8e174e02a343b0bccd769022e6e4c0e739d43e462",
+      "local_sha256": "ec1b8348dc0446796b38cfe8e174e02a343b0bccd769022e6e4c0e739d43e462"
+    },
+    {
+      "path": "internal/fxa/normalize.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/normalize.go",
+      "upstream_sha256": "f2d81f960fbe0acbd15717b8d51b3ffcd2afc936b88656c327026daf47a15fac",
+      "local_sha256": "f2d81f960fbe0acbd15717b8d51b3ffcd2afc936b88656c327026daf47a15fac"
+    },
+    {
+      "path": "internal/fxa/normalize_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/normalize_test.go",
+      "upstream_sha256": "8b651dcc836dd41b190037cc209fde7511832aafa452f7f89432dbfd3b014694",
+      "local_sha256": "8b651dcc836dd41b190037cc209fde7511832aafa452f7f89432dbfd3b014694"
+    },
+    {
+      "path": "internal/fxa/oauth_code.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/oauth_code.go",
+      "upstream_sha256": "b4dddbfd623134357b7df4ff0b5e798fb57fd04a8aada742717080cca3a07f50",
+      "local_sha256": "b4dddbfd623134357b7df4ff0b5e798fb57fd04a8aada742717080cca3a07f50"
+    },
+    {
+      "path": "internal/fxa/signin.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/signin.go",
+      "upstream_sha256": "4cd349037564524fdd5202537136dd5d9cf0ff6b9bb8e68798fcabb80284a9a9",
+      "local_sha256": "4cd349037564524fdd5202537136dd5d9cf0ff6b9bb8e68798fcabb80284a9a9"
+    },
+    {
+      "path": "internal/fxa/signin_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/signin_test.go",
+      "upstream_sha256": "7e5e91fa8cf5ac3bd070c6003ffc8539d45a53cfe1b4a5f617b05325460c837e",
+      "local_sha256": "7e5e91fa8cf5ac3bd070c6003ffc8539d45a53cfe1b4a5f617b05325460c837e"
+    },
+    {
+      "path": "internal/fxa/tokens.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/fxa/tokens.go",
+      "upstream_sha256": "3c7b5cdd80fe1559ca7734ed5927c7ed3b4aa83cdf2fa8bd1a1b1dcf0e76e806",
+      "local_sha256": "3c7b5cdd80fe1559ca7734ed5927c7ed3b4aa83cdf2fa8bd1a1b1dcf0e76e806"
+    },
+    {
+      "path": "internal/guardian/aethone_options.go",
+      "status": "added",
+      "local_sha256": "699d14d87c171c25fce115303ae9c383b45e270d6674f1ec468fad990bf68af7",
+      "reason": "switch for the doubled-path retry (see region_recovery.go)"
+    },
+    {
+      "path": "internal/guardian/alternate.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/alternate.go",
+      "upstream_sha256": "b8e7bd0a534d062e88ad9dd5ce0099dc7f49af848aab1fc05f957bde04cc97ec",
+      "local_sha256": "b8e7bd0a534d062e88ad9dd5ce0099dc7f49af848aab1fc05f957bde04cc97ec"
+    },
+    {
+      "path": "internal/guardian/alternate_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/alternate_test.go",
+      "upstream_sha256": "7464b72b8e7b88009297c6babebbb73b55074b64c1d949e4875345d33d6bbf5b",
+      "local_sha256": "7464b72b8e7b88009297c6babebbb73b55074b64c1d949e4875345d33d6bbf5b"
+    },
+    {
+      "path": "internal/guardian/errors.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/errors.go",
+      "upstream_sha256": "83d8778c9b6c69bbfca1f047fe372e2e8bb1d27701f7bf8dab63c21cc5c9c6b6",
+      "local_sha256": "83d8778c9b6c69bbfca1f047fe372e2e8bb1d27701f7bf8dab63c21cc5c9c6b6"
+    },
+    {
+      "path": "internal/guardian/errors_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/errors_test.go",
+      "upstream_sha256": "378c7ca9132de427f470762f25d63ab33ed93d16e6e13c2d84e60dd8266a5d58",
+      "local_sha256": "378c7ca9132de427f470762f25d63ab33ed93d16e6e13c2d84e60dd8266a5d58"
+    },
+    {
+      "path": "internal/guardian/guardian.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/guardian.go",
+      "upstream_sha256": "58fbe091e734eb3583e13ed245a2cb25229926aae76c82a827d062d1004d2e84",
+      "local_sha256": "58fbe091e734eb3583e13ed245a2cb25229926aae76c82a827d062d1004d2e84"
+    },
+    {
+      "path": "internal/guardian/guardian_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/guardian_test.go",
+      "upstream_sha256": "d9c943a478e0e8b5b9c718a388078470b2d36e69c29fcda317b1576e92a20a54",
+      "local_sha256": "d9c943a478e0e8b5b9c718a388078470b2d36e69c29fcda317b1576e92a20a54"
+    },
+    {
+      "path": "internal/guardian/pass.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/pass.go",
+      "upstream_sha256": "6e788edcc230856e520f7ec90541c671a5f0df9b4f0ae8d6d717a7d3b7a5532c",
+      "local_sha256": "6e788edcc230856e520f7ec90541c671a5f0df9b4f0ae8d6d717a7d3b7a5532c"
+    },
+    {
+      "path": "internal/guardian/pass_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/pass_test.go",
+      "upstream_sha256": "cb6e8532ad0f92b2c86cea5dc2ac770c7aada80a87148dd1e7f8c25d3c6ef1f0",
+      "local_sha256": "cb6e8532ad0f92b2c86cea5dc2ac770c7aada80a87148dd1e7f8c25d3c6ef1f0"
+    },
+    {
+      "path": "internal/guardian/region_recovery.go",
+      "status": "modified",
+      "upstream_path": "core/internal/guardian/region_recovery.go",
+      "upstream_sha256": "0a47037f0688e52bbcea3ddf9b56a98abf0b068acb770526e663ce701853d63e",
+      "local_sha256": "d8025ae6cf103b746fb5cce77e2c216d2a5ef4eeca149ef2d59a5c891c47bda3",
+      "reason": "one line: the doubled-leading-slash retry after HTTP 451 is gated by DoubledPathRetryEnabled() (aethone_options.go); upstream default stays on, the AETHONE core turns it off unless start config guardian.doubled_path_retry=true (RESEARCH F-5)."
+    },
+    {
+      "path": "internal/guardian/region_recovery_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/region_recovery_test.go",
+      "upstream_sha256": "54bc433f907c27b44d1e7b1241f26265bbe9019a2c3bb4bf9bafe808a4aa0083",
+      "local_sha256": "54bc433f907c27b44d1e7b1241f26265bbe9019a2c3bb4bf9bafe808a4aa0083"
+    },
+    {
+      "path": "internal/guardian/route_cache.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/route_cache.go",
+      "upstream_sha256": "0ce3521da6cad27a0b29187eb83521a69666d126e532430f80c5f61b7854276c",
+      "local_sha256": "0ce3521da6cad27a0b29187eb83521a69666d126e532430f80c5f61b7854276c"
+    },
+    {
+      "path": "internal/guardian/route_log_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/route_log_test.go",
+      "upstream_sha256": "112d662b66c2cbed0804926aa5d8a64c7622f9371536ba510b13aa6edef38034",
+      "local_sha256": "112d662b66c2cbed0804926aa5d8a64c7622f9371536ba510b13aa6edef38034"
+    },
+    {
+      "path": "internal/guardian/route_network_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/route_network_test.go",
+      "upstream_sha256": "51b9f57b84119de66b3a17dcfcb554570c0a50f25fbbc86f32625d9e09c57540",
+      "local_sha256": "51b9f57b84119de66b3a17dcfcb554570c0a50f25fbbc86f32625d9e09c57540"
+    },
+    {
+      "path": "internal/guardian/usage.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/usage.go",
+      "upstream_sha256": "468f2e23e006257e1d63633fb01f8ca5b8d5d14396548e633ff63073788c9829",
+      "local_sha256": "468f2e23e006257e1d63633fb01f8ca5b8d5d14396548e633ff63073788c9829"
+    },
+    {
+      "path": "internal/guardian/usage_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/guardian/usage_test.go",
+      "upstream_sha256": "0259bba752257e249cd7fcd0184988b2f5b1e29c52825a1b525b3071edb5a510",
+      "local_sha256": "0259bba752257e249cd7fcd0184988b2f5b1e29c52825a1b525b3071edb5a510"
+    },
+    {
+      "path": "internal/hellosplit/hellosplit.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/hellosplit/hellosplit.go",
+      "upstream_sha256": "31c8bea408e1db8687daea53d543b651b0a49f098f39a3cc77519b4ed923b236",
+      "local_sha256": "31c8bea408e1db8687daea53d543b651b0a49f098f39a3cc77519b4ed923b236"
+    },
+    {
+      "path": "internal/hellosplit/hellosplit_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/hellosplit/hellosplit_test.go",
+      "upstream_sha256": "5c969d9d4061f5841f58ff8c5d9a620fb6283fbf9cb714289c3b1fd3ed69874d",
+      "local_sha256": "5c969d9d4061f5841f58ff8c5d9a620fb6283fbf9cb714289c3b1fd3ed69874d"
+    },
+    {
+      "path": "internal/logx/email_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/email_test.go",
+      "upstream_sha256": "948e58359343f404503538cfcc60cf822af1f90fefd85f24db5d88eaf774511a",
+      "local_sha256": "948e58359343f404503538cfcc60cf822af1f90fefd85f24db5d88eaf774511a"
+    },
+    {
+      "path": "internal/logx/file.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/file.go",
+      "upstream_sha256": "a34adc32baddb95e4c53b188db6a3c009054740f79ac02c443cb7659d5e9c59d",
+      "local_sha256": "a34adc32baddb95e4c53b188db6a3c009054740f79ac02c443cb7659d5e9c59d"
+    },
+    {
+      "path": "internal/logx/file_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/file_test.go",
+      "upstream_sha256": "69a539b0ece19c1aed24c930bf56000a2ae0cd8d45f06e497b24422f532e72ac",
+      "local_sha256": "69a539b0ece19c1aed24c930bf56000a2ae0cd8d45f06e497b24422f532e72ac"
+    },
+    {
+      "path": "internal/logx/log.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/log.go",
+      "upstream_sha256": "547d64179919142d06d56a45bceca0651ca3c03670c98b477de275c576c21642",
+      "local_sha256": "547d64179919142d06d56a45bceca0651ca3c03670c98b477de275c576c21642"
+    },
+    {
+      "path": "internal/logx/loghub.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/loghub.go",
+      "upstream_sha256": "2fc2a19ae2a76d9a479433f2b2b4fde159a01197d0064a9a5a42e2a4c439b80d",
+      "local_sha256": "2fc2a19ae2a76d9a479433f2b2b4fde159a01197d0064a9a5a42e2a4c439b80d"
+    },
+    {
+      "path": "internal/logx/open_other.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/open_other.go",
+      "upstream_sha256": "9139efc8e37af2d529fd8a2413ef91d0d658e60ad9f063d53d97e23accc9369b",
+      "local_sha256": "9139efc8e37af2d529fd8a2413ef91d0d658e60ad9f063d53d97e23accc9369b"
+    },
+    {
+      "path": "internal/logx/username.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/username.go",
+      "upstream_sha256": "eb04efed896bdfef1350ac59bc28d49f39e6295c5119879efefba37e2bc47e9c",
+      "local_sha256": "eb04efed896bdfef1350ac59bc28d49f39e6295c5119879efefba37e2bc47e9c"
+    },
+    {
+      "path": "internal/logx/username_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/logx/username_test.go",
+      "upstream_sha256": "120e24312773332edd98f6ed36a3b4c9ddbb3a56b754d8dcc71781e418636096",
+      "local_sha256": "120e24312773332edd98f6ed36a3b4c9ddbb3a56b754d8dcc71781e418636096"
+    },
+    {
+      "path": "internal/netstate/netstate.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/netstate/netstate.go",
+      "upstream_sha256": "dc205aa6edfcdcad9a71563eed3b2044535d3d25fe3ba936d71be360aba1f67d",
+      "local_sha256": "dc205aa6edfcdcad9a71563eed3b2044535d3d25fe3ba936d71be360aba1f67d"
+    },
+    {
+      "path": "internal/netstate/netstate_linux.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/netstate/netstate_linux.go",
+      "upstream_sha256": "a9c553df28b2b1d2550e26513f827d067e507df88799149c7c009bd3220e28e5",
+      "local_sha256": "a9c553df28b2b1d2550e26513f827d067e507df88799149c7c009bd3220e28e5"
+    },
+    {
+      "path": "internal/netstate/netstate_linux_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/netstate/netstate_linux_test.go",
+      "upstream_sha256": "16ce501f9bbbe16d2e8d96c467df1e0fcef23105a5fdc28be2c2af66720372ba",
+      "local_sha256": "16ce501f9bbbe16d2e8d96c467df1e0fcef23105a5fdc28be2c2af66720372ba"
+    },
+    {
+      "path": "internal/netstate/netstate_other.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/netstate/netstate_other.go",
+      "upstream_sha256": "3ce831a9d6d661a1c785c86422315d31adfede9220f76c0a77786900894beb8a",
+      "local_sha256": "3ce831a9d6d661a1c785c86422315d31adfede9220f76c0a77786900894beb8a"
+    },
+    {
+      "path": "internal/proxy/accounts.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/accounts.go",
+      "upstream_sha256": "c77cbd11833e1dec5b64d310fe04e31f885a5c4e884b15268e00d9fbeb530392",
+      "local_sha256": "c77cbd11833e1dec5b64d310fe04e31f885a5c4e884b15268e00d9fbeb530392"
+    },
+    {
+      "path": "internal/proxy/accounts_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/accounts_test.go",
+      "upstream_sha256": "a3ee45dd7f81b23c22c4101bea3fabc03fbbc2de1ce3f112b94e7e02af6caf7c",
+      "local_sha256": "a3ee45dd7f81b23c22c4101bea3fabc03fbbc2de1ce3f112b94e7e02af6caf7c"
+    },
+    {
+      "path": "internal/proxy/aethone_memauth.go",
+      "status": "added",
+      "local_sha256": "d14e6b55052da201b91ca099e1c7f794c528a98f35e950e6914cdcb800e3e18d",
+      "reason": "in-memory credential (NewMemoryAuth), AcquireMemoryPass, Controller.ReplaceAuth/PassExpiresAt/LastRenewalError, reusing unexported upstream logic; upstream only builds credentials from its on-disk account store. Shape follows DicodePing apps/fox-helper/internal/proxy/dicode.go (GPL-3.0)."
+    },
+    {
+      "path": "internal/proxy/audit_integration_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/audit_integration_test.go",
+      "upstream_sha256": "028e21e24f4ab0340bb7bbce47e11c2c2bbacc55dec164adeb1a641364833119",
+      "local_sha256": "028e21e24f4ab0340bb7bbce47e11c2c2bbacc55dec164adeb1a641364833119"
+    },
+    {
+      "path": "internal/proxy/auth.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/auth.go",
+      "upstream_sha256": "6f32bd4c5e80a5aeab4ffde75bcaed18a9ba53899e16b9c4666a71fc9346cffc",
+      "local_sha256": "6f32bd4c5e80a5aeab4ffde75bcaed18a9ba53899e16b9c4666a71fc9346cffc"
+    },
+    {
+      "path": "internal/proxy/connections.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/connections.go",
+      "upstream_sha256": "4d61060657501b00fc2bcf5de68da4c2c793e94f75cb469549e67f776375ff6b",
+      "local_sha256": "4d61060657501b00fc2bcf5de68da4c2c793e94f75cb469549e67f776375ff6b"
+    },
+    {
+      "path": "internal/proxy/connections_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/connections_test.go",
+      "upstream_sha256": "48a1501382669d40f913c7bc0b3b231d7cea3db8198bcc4ca3a793911177923b",
+      "local_sha256": "48a1501382669d40f913c7bc0b3b231d7cea3db8198bcc4ca3a793911177923b"
+    },
+    {
+      "path": "internal/proxy/connloss.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/connloss.go",
+      "upstream_sha256": "b1e08969c67f11ff6e3b8631b08ca052c6e1f9669f0f9b06d90d35cccb61c0cb",
+      "local_sha256": "b1e08969c67f11ff6e3b8631b08ca052c6e1f9669f0f9b06d90d35cccb61c0cb"
+    },
+    {
+      "path": "internal/proxy/connloss_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/connloss_test.go",
+      "upstream_sha256": "63bb629c797ed6268d3a4aabf3d97f1a8eab6127a897ad4d7f6604a466900189",
+      "local_sha256": "63bb629c797ed6268d3a4aabf3d97f1a8eab6127a897ad4d7f6604a466900189"
+    },
+    {
+      "path": "internal/proxy/conntest.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/conntest.go",
+      "upstream_sha256": "debd4806f43fed0249f91ed8b1e215396ed7d9217f1068f9a168e690c5ece4d4",
+      "local_sha256": "debd4806f43fed0249f91ed8b1e215396ed7d9217f1068f9a168e690c5ece4d4"
+    },
+    {
+      "path": "internal/proxy/controller.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/controller.go",
+      "upstream_sha256": "91e9d8ce232c8a9fb10cf1cad682f178e048d4264e0dae4cb146b1dc6ea26943",
+      "local_sha256": "91e9d8ce232c8a9fb10cf1cad682f178e048d4264e0dae4cb146b1dc6ea26943"
+    },
+    {
+      "path": "internal/proxy/controller_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/controller_test.go",
+      "upstream_sha256": "1f8b1034f33548cad32cf5b68e26a463282e00ea4bf72d14489fdd1b6bb47aff",
+      "local_sha256": "1f8b1034f33548cad32cf5b68e26a463282e00ea4bf72d14489fdd1b6bb47aff"
+    },
+    {
+      "path": "internal/proxy/dns.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/dns.go",
+      "upstream_sha256": "2483272e0a5b440ccf8d079fbee3f98db3d263763bf89b844921dac4336b8b16",
+      "local_sha256": "2483272e0a5b440ccf8d079fbee3f98db3d263763bf89b844921dac4336b8b16"
+    },
+    {
+      "path": "internal/proxy/dns_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/dns_test.go",
+      "upstream_sha256": "98a6b54fbbc3fed89ac2d8187abf1ec5e5044e490f4875209e8d84899c656653",
+      "local_sha256": "98a6b54fbbc3fed89ac2d8187abf1ec5e5044e490f4875209e8d84899c656653"
+    },
+    {
+      "path": "internal/proxy/edge.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/edge.go",
+      "upstream_sha256": "1a045fb2d6f822bfc88ba75945cb441db7a19e8f270241c47b6bd53941a2bdda",
+      "local_sha256": "1a045fb2d6f822bfc88ba75945cb441db7a19e8f270241c47b6bd53941a2bdda"
+    },
+    {
+      "path": "internal/proxy/edge_scan.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/edge_scan.go",
+      "upstream_sha256": "df26314689351ff97e307b417971ec4a8804790791b0691306176be28d8f846c",
+      "local_sha256": "df26314689351ff97e307b417971ec4a8804790791b0691306176be28d8f846c"
+    },
+    {
+      "path": "internal/proxy/edge_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/edge_test.go",
+      "upstream_sha256": "75851261e779ac0732bf2e16c5b4e30a85758234370d197758eb28524aedf893",
+      "local_sha256": "75851261e779ac0732bf2e16c5b4e30a85758234370d197758eb28524aedf893"
+    },
+    {
+      "path": "internal/proxy/exitprobe.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/exitprobe.go",
+      "upstream_sha256": "017996d7ea0c914e87979c3f9e2072c01be2891be8debd5fd115ab36ee2a856f",
+      "local_sha256": "017996d7ea0c914e87979c3f9e2072c01be2891be8debd5fd115ab36ee2a856f"
+    },
+    {
+      "path": "internal/proxy/exitprobe_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/exitprobe_test.go",
+      "upstream_sha256": "5a7af1359cbbb9cb89f6b6dc054b68cb374e83c299210f34d0736826766ff72c",
+      "local_sha256": "5a7af1359cbbb9cb89f6b6dc054b68cb374e83c299210f34d0736826766ff72c"
+    },
+    {
+      "path": "internal/proxy/failover.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/failover.go",
+      "upstream_sha256": "c0cb00ac7fe54551c00838d53bfebd0f4b00111431da0816105f82983e30d648",
+      "local_sha256": "c0cb00ac7fe54551c00838d53bfebd0f4b00111431da0816105f82983e30d648"
+    },
+    {
+      "path": "internal/proxy/failover_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/failover_test.go",
+      "upstream_sha256": "b7170ec50768edf3bc5c33d5d03239be0ef3fdcabb760ab27d6e3c8560f76d65",
+      "local_sha256": "b7170ec50768edf3bc5c33d5d03239be0ef3fdcabb760ab27d6e3c8560f76d65"
+    },
+    {
+      "path": "internal/proxy/failure.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/failure.go",
+      "upstream_sha256": "3f53f9715b149e368f591722d6fb7163d0400347edeb95aa31db99270639309e",
+      "local_sha256": "3f53f9715b149e368f591722d6fb7163d0400347edeb95aa31db99270639309e"
+    },
+    {
+      "path": "internal/proxy/failure_other.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/failure_other.go",
+      "upstream_sha256": "559b7fc3b4964c478469a28f1d999d5b6dd3e6624bbb1a14a5075f9e7432ca1e",
+      "local_sha256": "559b7fc3b4964c478469a28f1d999d5b6dd3e6624bbb1a14a5075f9e7432ca1e"
+    },
+    {
+      "path": "internal/proxy/failure_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/failure_test.go",
+      "upstream_sha256": "b89b5c6dfff7df24013170d71b4e43e0db622f2007b7eaa7cc2462c323b5543a",
+      "local_sha256": "b89b5c6dfff7df24013170d71b4e43e0db622f2007b7eaa7cc2462c323b5543a"
+    },
+    {
+      "path": "internal/proxy/helpers_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/helpers_test.go",
+      "upstream_sha256": "6fc6c558a532101864ceeb9210dc36a3002a89e08cbe71ea651635793fad852e",
+      "local_sha256": "6fc6c558a532101864ceeb9210dc36a3002a89e08cbe71ea651635793fad852e"
+    },
+    {
+      "path": "internal/proxy/http_proxy.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/http_proxy.go",
+      "upstream_sha256": "87f468b5685313076a10c2ab48e1cd31b0f4d1136f79d0ee5ade4e59159c535f",
+      "local_sha256": "87f468b5685313076a10c2ab48e1cd31b0f4d1136f79d0ee5ade4e59159c535f"
+    },
+    {
+      "path": "internal/proxy/http_proxy_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/http_proxy_test.go",
+      "upstream_sha256": "91b39263748fdec67c06fc7c5c60729acaaeb3f0aa8d0d70f7f1b045fa0774c9",
+      "local_sha256": "91b39263748fdec67c06fc7c5c60729acaaeb3f0aa8d0d70f7f1b045fa0774c9"
+    },
+    {
+      "path": "internal/proxy/ipversion.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/ipversion.go",
+      "upstream_sha256": "ba8f599fe1f488fb0c11b6b1480f71f6e6dc265a021c929c957108f1d91e3ef2",
+      "local_sha256": "ba8f599fe1f488fb0c11b6b1480f71f6e6dc265a021c929c957108f1d91e3ef2"
+    },
+    {
+      "path": "internal/proxy/ipversion_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/ipversion_test.go",
+      "upstream_sha256": "b980eb56041d41f30c8ea28204cd5d0a15d6f422053108ce95102c00ce9d2f50",
+      "local_sha256": "b980eb56041d41f30c8ea28204cd5d0a15d6f422053108ce95102c00ce9d2f50"
+    },
+    {
+      "path": "internal/proxy/loop.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/loop.go",
+      "upstream_sha256": "9c3769346691c90c36731980336495d668d672df7d1ef92519242a8897b2a189",
+      "local_sha256": "9c3769346691c90c36731980336495d668d672df7d1ef92519242a8897b2a189"
+    },
+    {
+      "path": "internal/proxy/loop_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/loop_test.go",
+      "upstream_sha256": "34271f7ecc2b09ffc205aaf5ea618fbe398ba0b9d6dbc44ffdeff7c2890edbc7",
+      "local_sha256": "34271f7ecc2b09ffc205aaf5ea618fbe398ba0b9d6dbc44ffdeff7c2890edbc7"
+    },
+    {
+      "path": "internal/proxy/notices.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/notices.go",
+      "upstream_sha256": "641f01c3c8284a2c28909bf3a41936bd7eb42220e2b8ea0e55943194c2bad475",
+      "local_sha256": "641f01c3c8284a2c28909bf3a41936bd7eb42220e2b8ea0e55943194c2bad475"
+    },
+    {
+      "path": "internal/proxy/notices_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/notices_test.go",
+      "upstream_sha256": "ea96d8850a6cfe3c15412acebb14b3aeb873a280b34924bb81e1a219b0324828",
+      "local_sha256": "ea96d8850a6cfe3c15412acebb14b3aeb873a280b34924bb81e1a219b0324828"
+    },
+    {
+      "path": "internal/proxy/options.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/options.go",
+      "upstream_sha256": "b842e62eb3e2b629ff1eac390f9064fd63530f757ebfb18849049ecf38fc2803",
+      "local_sha256": "b842e62eb3e2b629ff1eac390f9064fd63530f757ebfb18849049ecf38fc2803"
+    },
+    {
+      "path": "internal/proxy/pick_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/pick_test.go",
+      "upstream_sha256": "23724fb86a4d86f9107e9473f1f74f5b7245325faf81e3f8ae2804c8af44fe54",
+      "local_sha256": "23724fb86a4d86f9107e9473f1f74f5b7245325faf81e3f8ae2804c8af44fe54"
+    },
+    {
+      "path": "internal/proxy/ping.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/ping.go",
+      "upstream_sha256": "d334d2e3177338408678e2cb741b7efbc867944a31fb5f44876b6eda03a98829",
+      "local_sha256": "d334d2e3177338408678e2cb741b7efbc867944a31fb5f44876b6eda03a98829"
+    },
+    {
+      "path": "internal/proxy/ping_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/ping_test.go",
+      "upstream_sha256": "d29bf7d59a7f50d4b658817f87c1331bbb719477f9d9f26a44640237cd46e7de",
+      "local_sha256": "d29bf7d59a7f50d4b658817f87c1331bbb719477f9d9f26a44640237cd46e7de"
+    },
+    {
+      "path": "internal/proxy/pool.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/pool.go",
+      "upstream_sha256": "66ee0650f717a6fa73d22939c2484dd4066af5d4a1643b19cedc84ae34b2f52b",
+      "local_sha256": "66ee0650f717a6fa73d22939c2484dd4066af5d4a1643b19cedc84ae34b2f52b"
+    },
+    {
+      "path": "internal/proxy/pool_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/pool_test.go",
+      "upstream_sha256": "27d17df8218e23e0398431533d613a6ae9019beda8ea50685074b6f8b0c9ceca",
+      "local_sha256": "27d17df8218e23e0398431533d613a6ae9019beda8ea50685074b6f8b0c9ceca"
+    },
+    {
+      "path": "internal/proxy/proxypass.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/proxypass.go",
+      "upstream_sha256": "c7bfacdbebde444cd2ad50600a9b3a2526f7fca0cc2ae0526c3c2e1621980d9c",
+      "local_sha256": "c7bfacdbebde444cd2ad50600a9b3a2526f7fca0cc2ae0526c3c2e1621980d9c"
+    },
+    {
+      "path": "internal/proxy/proxypass_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/proxypass_test.go",
+      "upstream_sha256": "2d977e2020241e85ccb7f385f7cfd326c2ef72ab7a4a62e5c3abe8faabd20da0",
+      "local_sha256": "2d977e2020241e85ccb7f385f7cfd326c2ef72ab7a4a62e5c3abe8faabd20da0"
+    },
+    {
+      "path": "internal/proxy/rebuild_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/rebuild_test.go",
+      "upstream_sha256": "9931001a2423baf0c46512c87ec2b1d84268b327c14a1685f546acf03f796a0d",
+      "local_sha256": "9931001a2423baf0c46512c87ec2b1d84268b327c14a1685f546acf03f796a0d"
+    },
+    {
+      "path": "internal/proxy/redact_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/redact_test.go",
+      "upstream_sha256": "2858a4f594cf0e2d1a0025cfe7156b4cc1b2ba98086206b3ba7340c4dd0b4dcf",
+      "local_sha256": "2858a4f594cf0e2d1a0025cfe7156b4cc1b2ba98086206b3ba7340c4dd0b4dcf"
+    },
+    {
+      "path": "internal/proxy/relay.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/relay.go",
+      "upstream_sha256": "3a4af2b501471be5d5465344f125aea333685528db6d64930e00ca6a8ae8a92f",
+      "local_sha256": "3a4af2b501471be5d5465344f125aea333685528db6d64930e00ca6a8ae8a92f"
+    },
+    {
+      "path": "internal/proxy/relay_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/relay_test.go",
+      "upstream_sha256": "944f8347f446f898f461c3354d824acac4ddea360db71b8854690805766fb5e3",
+      "local_sha256": "944f8347f446f898f461c3354d824acac4ddea360db71b8854690805766fb5e3"
+    },
+    {
+      "path": "internal/proxy/relogin_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/relogin_test.go",
+      "upstream_sha256": "4b5c5cae49b53dca2b61e0353a22021b3b0f22fd1ec781dbed3523fa85686bd7",
+      "local_sha256": "4b5c5cae49b53dca2b61e0353a22021b3b0f22fd1ec781dbed3523fa85686bd7"
+    },
+    {
+      "path": "internal/proxy/renewal.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/renewal.go",
+      "upstream_sha256": "3e3d9bd223493eb3a713062c9de7ae94e98a63d8372f2dc9e61d27a258815a7d",
+      "local_sha256": "3e3d9bd223493eb3a713062c9de7ae94e98a63d8372f2dc9e61d27a258815a7d"
+    },
+    {
+      "path": "internal/proxy/renewal_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/renewal_test.go",
+      "upstream_sha256": "b0c9fc4bc9f0acb3279efaa19005b7c1635952272abd451e9850003bf7691ba1",
+      "local_sha256": "b0c9fc4bc9f0acb3279efaa19005b7c1635952272abd451e9850003bf7691ba1"
+    },
+    {
+      "path": "internal/proxy/renewal_tunnel.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/renewal_tunnel.go",
+      "upstream_sha256": "1074ed075791be482be7d569038f96da8182ae3f560e373244227d32dd1991a9",
+      "local_sha256": "1074ed075791be482be7d569038f96da8182ae3f560e373244227d32dd1991a9"
+    },
+    {
+      "path": "internal/proxy/repeated.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/repeated.go",
+      "upstream_sha256": "ed06c4ea8a256877e74dba120e8663890e811c12267cbd2988a1fd27869eb43f",
+      "local_sha256": "ed06c4ea8a256877e74dba120e8663890e811c12267cbd2988a1fd27869eb43f"
+    },
+    {
+      "path": "internal/proxy/repeated_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/repeated_test.go",
+      "upstream_sha256": "e592ac674cd46634605fcfb13717dbbf3c6943e102fc6aa28c57000c659cd256",
+      "local_sha256": "e592ac674cd46634605fcfb13717dbbf3c6943e102fc6aa28c57000c659cd256"
+    },
+    {
+      "path": "internal/proxy/revoked_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/revoked_test.go",
+      "upstream_sha256": "6e49b9e893e2c3b0f481f7b7441756b616870c7e5eff4306ab9e6a544c75c47b",
+      "local_sha256": "6e49b9e893e2c3b0f481f7b7441756b616870c7e5eff4306ab9e6a544c75c47b"
+    },
+    {
+      "path": "internal/proxy/route.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/route.go",
+      "upstream_sha256": "58feb30c57b9ebf932d57e0b95b1e7df3bed9b44e5c8ec536cb961fbfac395ba",
+      "local_sha256": "58feb30c57b9ebf932d57e0b95b1e7df3bed9b44e5c8ec536cb961fbfac395ba"
+    },
+    {
+      "path": "internal/proxy/route_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/route_test.go",
+      "upstream_sha256": "09730c00b219fc7850ed0411e8f3b141534742f153d03966600ff591a84addcf",
+      "local_sha256": "09730c00b219fc7850ed0411e8f3b141534742f153d03966600ff591a84addcf"
+    },
+    {
+      "path": "internal/proxy/saturation_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/saturation_test.go",
+      "upstream_sha256": "4563d44c18e1488efaff1ed1a8c57105c0bbf68b18848373a8169729f4d69034",
+      "local_sha256": "4563d44c18e1488efaff1ed1a8c57105c0bbf68b18848373a8169729f4d69034"
+    },
+    {
+      "path": "internal/proxy/selection.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/selection.go",
+      "upstream_sha256": "87c0f96164ea8d83eabb01dbc75da53ddd05b076df156afe7799f777445e7d0f",
+      "local_sha256": "87c0f96164ea8d83eabb01dbc75da53ddd05b076df156afe7799f777445e7d0f"
+    },
+    {
+      "path": "internal/proxy/selection_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/selection_test.go",
+      "upstream_sha256": "eb3bbb41547a890860afe98c6a525c80f331ab5a7596515811a206827fa5f480",
+      "local_sha256": "eb3bbb41547a890860afe98c6a525c80f331ab5a7596515811a206827fa5f480"
+    },
+    {
+      "path": "internal/proxy/session.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/session.go",
+      "upstream_sha256": "6aaa7047f23383e17930013f026caffdba3edc7b523b6177a4978b3dad8173d3",
+      "local_sha256": "6aaa7047f23383e17930013f026caffdba3edc7b523b6177a4978b3dad8173d3"
+    },
+    {
+      "path": "internal/proxy/session_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/session_test.go",
+      "upstream_sha256": "b16c435ee25397152756a64c223ec998476bd65205f4cbe7ec563f75ffbb0102",
+      "local_sha256": "b16c435ee25397152756a64c223ec998476bd65205f4cbe7ec563f75ffbb0102"
+    },
+    {
+      "path": "internal/proxy/sleep_until_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/sleep_until_test.go",
+      "upstream_sha256": "66e7a5d98677c040b058f035b36d7d953358b632b1de0f56ffd8a049d55dd069",
+      "local_sha256": "66e7a5d98677c040b058f035b36d7d953358b632b1de0f56ffd8a049d55dd069"
+    },
+    {
+      "path": "internal/proxy/socks.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/socks.go",
+      "upstream_sha256": "9eacad58d24fd28df97177d20aba040e4c2e8c9d9045735f548bdc4c0d00b63e",
+      "local_sha256": "9eacad58d24fd28df97177d20aba040e4c2e8c9d9045735f548bdc4c0d00b63e"
+    },
+    {
+      "path": "internal/proxy/socks_auth_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/socks_auth_test.go",
+      "upstream_sha256": "44766f64d72d4a774c3b930e70f79c39f06ac1393f94144a6c362f72ce917754",
+      "local_sha256": "44766f64d72d4a774c3b930e70f79c39f06ac1393f94144a6c362f72ce917754"
+    },
+    {
+      "path": "internal/proxy/socks_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/socks_test.go",
+      "upstream_sha256": "91fe495fbf67ab8e516163f348cab3a8eb24046b05dbd505de2c67aa33e4b111",
+      "local_sha256": "91fe495fbf67ab8e516163f348cab3a8eb24046b05dbd505de2c67aa33e4b111"
+    },
+    {
+      "path": "internal/proxy/socks_udp.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/socks_udp.go",
+      "upstream_sha256": "8b0c2edac5e82f92934f2fddcd7461258ee10c908d864657c1b3f32987d4c5b4",
+      "local_sha256": "8b0c2edac5e82f92934f2fddcd7461258ee10c908d864657c1b3f32987d4c5b4"
+    },
+    {
+      "path": "internal/proxy/status.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/status.go",
+      "upstream_sha256": "4cf03125ff38d599dbcd81c2ce13cf9973f4541473b26d0a1838c99888864d93",
+      "local_sha256": "4cf03125ff38d599dbcd81c2ce13cf9973f4541473b26d0a1838c99888864d93"
+    },
+    {
+      "path": "internal/proxy/status_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/status_test.go",
+      "upstream_sha256": "a6057f1c61e936762cb6c1fab9000cbb79c0040fccd3bf1140531b3bcb36a8c9",
+      "local_sha256": "a6057f1c61e936762cb6c1fab9000cbb79c0040fccd3bf1140531b3bcb36a8c9"
+    },
+    {
+      "path": "internal/proxy/traffic.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/traffic.go",
+      "upstream_sha256": "7dbe2cdd234b69262538e23472b9b4f9b85c9c7ce5538c00ca97a2c4ccc76425",
+      "local_sha256": "7dbe2cdd234b69262538e23472b9b4f9b85c9c7ce5538c00ca97a2c4ccc76425"
+    },
+    {
+      "path": "internal/proxy/transport.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/transport.go",
+      "upstream_sha256": "ce243959d06b8a4c7ed72090cb8de301300afac11202fdef8d859120f1c12121",
+      "local_sha256": "ce243959d06b8a4c7ed72090cb8de301300afac11202fdef8d859120f1c12121"
+    },
+    {
+      "path": "internal/proxy/transport_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/transport_test.go",
+      "upstream_sha256": "e73ef738c0638887f8b473a3240fc9d5f1d2d04b1adfd3f581bfb86bc1745872",
+      "local_sha256": "e73ef738c0638887f8b473a3240fc9d5f1d2d04b1adfd3f581bfb86bc1745872"
+    },
+    {
+      "path": "internal/proxy/tunnel.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/tunnel.go",
+      "upstream_sha256": "e33a68c8172bb748419b044f603fb67f1cd69260ce228b7c9094a5938a225f4a",
+      "local_sha256": "e33a68c8172bb748419b044f603fb67f1cd69260ce228b7c9094a5938a225f4a"
+    },
+    {
+      "path": "internal/proxy/tunnel_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/tunnel_test.go",
+      "upstream_sha256": "5a155aca4f03f4387bb87bb5e41adc7694ba14cb12a9cb5a8f1dcd1d037034b2",
+      "local_sha256": "5a155aca4f03f4387bb87bb5e41adc7694ba14cb12a9cb5a8f1dcd1d037034b2"
+    },
+    {
+      "path": "internal/proxy/udp.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/udp.go",
+      "upstream_sha256": "dc9d2601132836f5d8ec6d308ae2258a149c1426b2f8e82b0a2836df715af0fa",
+      "local_sha256": "dc9d2601132836f5d8ec6d308ae2258a149c1426b2f8e82b0a2836df715af0fa"
+    },
+    {
+      "path": "internal/proxy/udp_h2.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/udp_h2.go",
+      "upstream_sha256": "f490569abf70734b7d4fb135b8e53453f2c08ed7343d41a8e4f4213e9d91122e",
+      "local_sha256": "f490569abf70734b7d4fb135b8e53453f2c08ed7343d41a8e4f4213e9d91122e"
+    },
+    {
+      "path": "internal/proxy/udp_h2_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/udp_h2_test.go",
+      "upstream_sha256": "fd6886a30758caf6f3920eb9edd240526e16464f67a022544bc2c6c84ed0297a",
+      "local_sha256": "fd6886a30758caf6f3920eb9edd240526e16464f67a022544bc2c6c84ed0297a"
+    },
+    {
+      "path": "internal/proxy/upstream_h1.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_h1.go",
+      "upstream_sha256": "98374f2a16fd908e5bede57e463a0edbd3998263cd85cbf3070baa7955637d38",
+      "local_sha256": "98374f2a16fd908e5bede57e463a0edbd3998263cd85cbf3070baa7955637d38"
+    },
+    {
+      "path": "internal/proxy/upstream_h1_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_h1_test.go",
+      "upstream_sha256": "ae463a40327091cdb3e27dada4d195e12a75288a742fd5223849d2d1779025e7",
+      "local_sha256": "ae463a40327091cdb3e27dada4d195e12a75288a742fd5223849d2d1779025e7"
+    },
+    {
+      "path": "internal/proxy/upstream_h2.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_h2.go",
+      "upstream_sha256": "d9ae8e704be470fb45ce320c6cd3defb44611628a68be2e8b83ae7e382dbc5b9",
+      "local_sha256": "d9ae8e704be470fb45ce320c6cd3defb44611628a68be2e8b83ae7e382dbc5b9"
+    },
+    {
+      "path": "internal/proxy/upstream_h3.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_h3.go",
+      "upstream_sha256": "879f5caffcd3a954fc004688ad96b91a091859404f417bc5531d777564606da2",
+      "local_sha256": "879f5caffcd3a954fc004688ad96b91a091859404f417bc5531d777564606da2"
+    },
+    {
+      "path": "internal/proxy/upstream_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_test.go",
+      "upstream_sha256": "6cb48226692e4f2301f02941f68616bd5120863a8b8924a4b27ee1d244795c17",
+      "local_sha256": "6cb48226692e4f2301f02941f68616bd5120863a8b8924a4b27ee1d244795c17"
+    },
+    {
+      "path": "internal/proxy/upstream_tls.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_tls.go",
+      "upstream_sha256": "4ba8d8c9ea6b54ee837c631dbc56e680189da0cc3a4adf9bc43041d54433f1b9",
+      "local_sha256": "4ba8d8c9ea6b54ee837c631dbc56e680189da0cc3a4adf9bc43041d54433f1b9"
+    },
+    {
+      "path": "internal/proxy/upstream_tls_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_tls_test.go",
+      "upstream_sha256": "299c3324fd56ee18c6137de5174ab93be46fd7ba7e349e44606429cf9c59a14d",
+      "local_sha256": "299c3324fd56ee18c6137de5174ab93be46fd7ba7e349e44606429cf9c59a14d"
+    },
+    {
+      "path": "internal/proxy/upstream_window_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/upstream_window_test.go",
+      "upstream_sha256": "069cd6552cb19b4b442a24e33299902159f9f3c916f5e3e1693bda4457f595f5",
+      "local_sha256": "069cd6552cb19b4b442a24e33299902159f9f3c916f5e3e1693bda4457f595f5"
+    },
+    {
+      "path": "internal/proxy/warp_session.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/warp_session.go",
+      "upstream_sha256": "553ab6f14581bbcc072c767b88bb69ce4968d4b77f6fd18448885116778c2abf",
+      "local_sha256": "553ab6f14581bbcc072c767b88bb69ce4968d4b77f6fd18448885116778c2abf"
+    },
+    {
+      "path": "internal/proxy/warp_session_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/proxy/warp_session_test.go",
+      "upstream_sha256": "1681511b38515828e814e5788d017c801c1b348aac1f26310c97a5fb772703e5",
+      "local_sha256": "1681511b38515828e814e5788d017c801c1b348aac1f26310c97a5fb772703e5"
+    },
+    {
+      "path": "internal/resolver/detect.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/detect.go",
+      "upstream_sha256": "bcc1b8fed963b89e35ea42d722ac50cb745d474c20af56aa22cfd5d00fdade18",
+      "local_sha256": "bcc1b8fed963b89e35ea42d722ac50cb745d474c20af56aa22cfd5d00fdade18"
+    },
+    {
+      "path": "internal/resolver/detect_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/detect_test.go",
+      "upstream_sha256": "da69be4420324db084fab20e12084e909f27e55b4c9675600f17b4af0c65107d",
+      "local_sha256": "da69be4420324db084fab20e12084e909f27e55b4c9675600f17b4af0c65107d"
+    },
+    {
+      "path": "internal/resolver/doh.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/doh.go",
+      "upstream_sha256": "8dcc58e958316be0ba412f34c521e4204b7993682036d887d4b99d6108881677",
+      "local_sha256": "8dcc58e958316be0ba412f34c521e4204b7993682036d887d4b99d6108881677"
+    },
+    {
+      "path": "internal/resolver/ech.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/ech.go",
+      "upstream_sha256": "5f9e4d79ea55498180e82763e9744ad23df7bb5ff09b905579bc787fd5e2cced",
+      "local_sha256": "5f9e4d79ea55498180e82763e9744ad23df7bb5ff09b905579bc787fd5e2cced"
+    },
+    {
+      "path": "internal/resolver/ech_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/ech_test.go",
+      "upstream_sha256": "f52b4b0d9b1f76e9957ffe77def41004c275cf8b654bd7383f6fa40d96eba146",
+      "local_sha256": "f52b4b0d9b1f76e9957ffe77def41004c275cf8b654bd7383f6fa40d96eba146"
+    },
+    {
+      "path": "internal/resolver/family_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/family_test.go",
+      "upstream_sha256": "7ffca6d8f30203362e5a997bff327b9e622baca8ed1b275cc1c05d573a6f42da",
+      "local_sha256": "7ffca6d8f30203362e5a997bff327b9e622baca8ed1b275cc1c05d573a6f42da"
+    },
+    {
+      "path": "internal/resolver/httpconnect.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/httpconnect.go",
+      "upstream_sha256": "4061a85ad00195d1e185bd325804075a4cfa067760266b94262f353ca537a29f",
+      "local_sha256": "4061a85ad00195d1e185bd325804075a4cfa067760266b94262f353ca537a29f"
+    },
+    {
+      "path": "internal/resolver/httpconnect_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/httpconnect_test.go",
+      "upstream_sha256": "2ddea8e86784f5a7baf698d404218f7688fb9c1d6d76b296d72a7c5258e690e3",
+      "local_sha256": "2ddea8e86784f5a7baf698d404218f7688fb9c1d6d76b296d72a7c5258e690e3"
+    },
+    {
+      "path": "internal/resolver/race_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/race_test.go",
+      "upstream_sha256": "6dde3e2717b0ece9cf55c666174259ffc332419cd0305e8b8ed68b82d7d1da0f",
+      "local_sha256": "6dde3e2717b0ece9cf55c666174259ffc332419cd0305e8b8ed68b82d7d1da0f"
+    },
+    {
+      "path": "internal/resolver/resolver.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/resolver.go",
+      "upstream_sha256": "b864597b82a2240f43597871d130cee8ea10df6c0ac7f9251de8bb3e13e0e7f8",
+      "local_sha256": "b864597b82a2240f43597871d130cee8ea10df6c0ac7f9251de8bb3e13e0e7f8"
+    },
+    {
+      "path": "internal/resolver/resolver_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/resolver_test.go",
+      "upstream_sha256": "c770308d6571d11548ed3402d6fc0cd56ba4fc36fd4e7949ae8e4e468304284c",
+      "local_sha256": "c770308d6571d11548ed3402d6fc0cd56ba4fc36fd4e7949ae8e4e468304284c"
+    },
+    {
+      "path": "internal/resolver/through.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/through.go",
+      "upstream_sha256": "000760e33929a2598bdf050e4905909e7af0c49fdb807377529207c6ed078854",
+      "local_sha256": "000760e33929a2598bdf050e4905909e7af0c49fdb807377529207c6ed078854"
+    },
+    {
+      "path": "internal/resolver/through_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/through_test.go",
+      "upstream_sha256": "310e0ed364fa476c02f7360d9fac2c0ccfba1808efcbeae5d0f46c3b8e8fe9eb",
+      "local_sha256": "310e0ed364fa476c02f7360d9fac2c0ccfba1808efcbeae5d0f46c3b8e8fe9eb"
+    },
+    {
+      "path": "internal/resolver/upstream_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/resolver/upstream_test.go",
+      "upstream_sha256": "b00858e46ba3a8ca47b88c072cb63e9e4376c30ca4abf0636399d1caa0e4c3f0",
+      "local_sha256": "b00858e46ba3a8ca47b88c072cb63e9e4376c30ca4abf0636399d1caa0e4c3f0"
+    },
+    {
+      "path": "internal/routing/apps.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/apps.go",
+      "upstream_sha256": "a12dc43e84b682fab08b701d5d1dcdba840b84565f2184df61dffa83292c6ce4",
+      "local_sha256": "a12dc43e84b682fab08b701d5d1dcdba840b84565f2184df61dffa83292c6ce4"
+    },
+    {
+      "path": "internal/routing/apps_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/apps_test.go",
+      "upstream_sha256": "a521274354362b55a0e8c7739fe4ad2f1484b9bdc05fa2073924651d4e6714d9",
+      "local_sha256": "a521274354362b55a0e8c7739fe4ad2f1484b9bdc05fa2073924651d4e6714d9"
+    },
+    {
+      "path": "internal/routing/geodat.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/geodat.go",
+      "upstream_sha256": "57da11437f0207aa3a55bb0c68a45be03b8df93349ce9887d1169e52793de335",
+      "local_sha256": "57da11437f0207aa3a55bb0c68a45be03b8df93349ce9887d1169e52793de335"
+    },
+    {
+      "path": "internal/routing/match.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/match.go",
+      "upstream_sha256": "1644993a0b55d87a9206dc58f6b41053588d6cd62fe2f37684a623d9c6f60e70",
+      "local_sha256": "1644993a0b55d87a9206dc58f6b41053588d6cd62fe2f37684a623d9c6f60e70"
+    },
+    {
+      "path": "internal/routing/region.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/region.go",
+      "upstream_sha256": "6ddfca13a1d450bd0db9ba9aa59c45c00b595f41d876e2d6e9ed1686d05a41df",
+      "local_sha256": "6ddfca13a1d450bd0db9ba9aa59c45c00b595f41d876e2d6e9ed1686d05a41df"
+    },
+    {
+      "path": "internal/routing/router.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/router.go",
+      "upstream_sha256": "13cb496be4fbbe1266fe1ae23d490cadf2750528112f3db73a5987a99f3c2138",
+      "local_sha256": "13cb496be4fbbe1266fe1ae23d490cadf2750528112f3db73a5987a99f3c2138"
+    },
+    {
+      "path": "internal/routing/routing_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/routing_test.go",
+      "upstream_sha256": "c8d2d8222c857b8c57eed6b307cb084e9e72d64d6c603223e8a7e97d028bcd1b",
+      "local_sha256": "c8d2d8222c857b8c57eed6b307cb084e9e72d64d6c603223e8a7e97d028bcd1b"
+    },
+    {
+      "path": "internal/routing/update.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/update.go",
+      "upstream_sha256": "572c00eff41beadd740e9124e4592c04c07b26e4ae69685149a13559c91f49b4",
+      "local_sha256": "572c00eff41beadd740e9124e4592c04c07b26e4ae69685149a13559c91f49b4"
+    },
+    {
+      "path": "internal/routing/warp_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/routing/warp_test.go",
+      "upstream_sha256": "6bf80ff2aa89fea7939a7446b886a5d8f5d3c8b966b5d412d472bdf2020c4c13",
+      "local_sha256": "6bf80ff2aa89fea7939a7446b886a5d8f5d3c8b966b5d412d472bdf2020c4c13"
+    },
+    {
+      "path": "internal/securefile/securefile.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/securefile/securefile.go",
+      "upstream_sha256": "140266d8f256e44265dd4d31c6363d5beb286b2254d2d82f459a855feecb1bc7",
+      "local_sha256": "140266d8f256e44265dd4d31c6363d5beb286b2254d2d82f459a855feecb1bc7"
+    },
+    {
+      "path": "internal/securefile/securefile_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/securefile/securefile_test.go",
+      "upstream_sha256": "a32b90fcf804a879f8014c14025717469ef7ba975c5a9d1bdf552c7a5565137a",
+      "local_sha256": "a32b90fcf804a879f8014c14025717469ef7ba975c5a9d1bdf552c7a5565137a"
+    },
+    {
+      "path": "internal/serverlist/cache_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/serverlist/cache_test.go",
+      "upstream_sha256": "6cdd7abb1079b2b0548937a39e99bce119c632811db2b0090132524dffa012e1",
+      "local_sha256": "6cdd7abb1079b2b0548937a39e99bce119c632811db2b0090132524dffa012e1"
+    },
+    {
+      "path": "internal/serverlist/filter.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/serverlist/filter.go",
+      "upstream_sha256": "4f864451dde9effb6bc93e25c33b5b0f5a81a4b0159a8b3a38881cb71971c3f3",
+      "local_sha256": "4f864451dde9effb6bc93e25c33b5b0f5a81a4b0159a8b3a38881cb71971c3f3"
+    },
+    {
+      "path": "internal/serverlist/filter_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/serverlist/filter_test.go",
+      "upstream_sha256": "49b6929776ff378a7a533c8a5ce68ea90a408b23953f48ab08da5b64c591ee24",
+      "local_sha256": "49b6929776ff378a7a533c8a5ce68ea90a408b23953f48ab08da5b64c591ee24"
+    },
+    {
+      "path": "internal/serverlist/serverlist.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/serverlist/serverlist.go",
+      "upstream_sha256": "36a253d346195b8bf03abfb6980533ab977ea3c5cb7a4678a88e159341a164dc",
+      "local_sha256": "36a253d346195b8bf03abfb6980533ab977ea3c5cb7a4678a88e159341a164dc"
+    },
+    {
+      "path": "internal/serverlist/version.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/serverlist/version.go",
+      "upstream_sha256": "647082de8e263adf22c052f0b079758130f3fb92a87c40d178380503425d8304",
+      "local_sha256": "647082de8e263adf22c052f0b079758130f3fb92a87c40d178380503425d8304"
+    },
+    {
+      "path": "internal/serverlist/version_test.go",
+      "status": "verbatim",
+      "upstream_path": "core/internal/serverlist/version_test.go",
+      "upstream_sha256": "e66467168f922fd9fe36213cf5ce1289587681c2bd2a2dc35ea352abde5a548f",
+      "local_sha256": "e66467168f922fd9fe36213cf5ce1289587681c2bd2a2dc35ea352abde5a548f"
+    }
+  ],
+  "notes": [
+    "Compiled in but unreachable from aethonebridge (they live in vendored packages that are needed and removing them would mean modifying upstream files): proxy/warp_session.go and evasion/warp.go (WARP; WarpOnly is never set and SetWarpUDP is never called), evasion/relay.go shared-relay authorisation (no relay key is stamped with -ldflags, so it authorises nothing, and guardian.SetRegionRecovery is never called), proxy/upstream_h3.go (HTTP/3; aethonebridge only accepts h2/h1), proxy UDP (udp.go, udp_h2.go; the SOCKS server answers UDP ASSOCIATE with 0x07), accounts/* on-disk store (only types are used; no Store is created).",
+    "Re-create with scripts/vendor-arman.sh \u003carman checkout\u003e, re-apply the 'modified' changes, then `go run ./tools/upstreamcheck -write -arman \u003ccheckout\u003e`; CI runs `go run ./tools/upstreamcheck`."
+  ]
 }
