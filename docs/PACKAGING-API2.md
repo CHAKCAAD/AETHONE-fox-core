@@ -52,6 +52,14 @@ Notes:
 * c2ce7a9 and b28d29c differ in Go host code (`internal/host/host.go`) **and**
   in VERSION, so their hashes are expected to differ; they are not a
   reproducibility comparison.
+* **Cross-run reproducibility: PASS.** `workflow_dispatch` run 51995219424
+  (branch `m4.1-packaging` @ a9b0392: same Go tree as c2ce7a9, only YAML/docs
+  changed; fresh runners; `version=0.0.0-ci.3`) produced byte-identical
+  sha256 for all three ABIs to run 51992471381 above (its `fox-core-hashes`
+  artifact). The PR run 51995209451 of the same tree, stamped
+  `0.0.0-ci.4`, has identical sizes but different hashes (arm64
+  `ee9bec4d…`, v7a `cb7adaa1…`, x86_64 `dd5036d1…`), which confirms
+  that VERSION is the only difference.
 * No TEXTREL in any of the six. Each binary contains exactly one version
   string (`0.0.0-ci.3` / `0.0.0-ci.2`).
 * Size: ~11.6–12.5 MB per ABI (core_api 1 poc.2 was ~3.4–3.7 MB).
@@ -130,6 +138,6 @@ the signed manifest exists.
 ## 6. Known gaps
 
 * The proposed lock depends on a release that does not exist yet.
-* Cross-run reproducibility (two runners, same VERSION) is verified only by
-  the in-job rebuild until step 3 is run.
+* Cross-run reproducibility is proven for `0.0.0-ci.3` (§2). Re-run step 3
+  for every new VERSION.
 * The signed manifest is blocked on keys (see above).
