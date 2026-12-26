@@ -62,6 +62,11 @@ type Mozilla struct {
 	DoubledPathOK   atomic.Bool // answer 200 on //api/v1/fpn/token
 	ProxyDown       atomic.Bool // refuse CONNECTs with 503
 	ExpectAuthority atomic.Value
+	// Runtime-harness knobs (docs/RUNTIME-HARNESS.md).
+	RotateRefresh  atomic.Bool  // refresh_token grant answers with a NEW refresh token (FxA rotation)
+	RevokeOnRotate atomic.Bool  // with RotateRefresh: the old refresh token stops working
+	OAuthStatus    atomic.Int32 // 0 = normal; otherwise every OAuth request answers this HTTP status
+	ProxyStatus    atomic.Int32 // 0 = normal; otherwise every CONNECT answers this HTTP status
 
 	// Counters / records.
 	OAuthCalls       atomic.Int32
@@ -77,6 +82,8 @@ type Mozilla struct {
 	echo             net.Listener
 	srv              *httptest.Server
 	passSeq          atomic.Int64
+	rotSeq           atomic.Int64
+	rotated          []string
 }
 
 // New starts the fixture and installs it as the control-plane transport and
@@ -161,6 +168,9 @@ func (m *Mozilla) controlPlane(r *http.Request) (*http.Response, error) {
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			return resp(r, 400, `{"errno":107,"message":"bad json"}`, nil), nil
 		}
+		if code := int(m.OAuthStatus.Load()); code != 0 {
+			return resp(r, code, `{"code":`+strconv.Itoa(code)+`,"errno":999,"message":"fixture forced status"}`, nil), nil
+		}
 		if m.RejectAllOAuth.Load() {
 			return resp(r, 400, `{"code":400,"errno":110,"message":"Invalid authentication token"}`, nil), nil
 		}
@@ -169,6 +179,17 @@ func (m *Mozilla) controlPlane(r *http.Request) (*http.Response, error) {
 			rt, _ := p["refresh_token"].(string)
 			if _, ok := m.AcceptRefresh.Load(rt); !ok {
 				return resp(r, 400, `{"code":400,"errno":110,"message":"Invalid authentication token"}`, nil), nil
+			}
+			if m.RotateRefresh.Load() {
+				nrt := fmt.Sprintf("fixture-rotated-refresh-%04d", m.rotSeq.Add(1))
+				m.AcceptRefresh.Store(nrt, true)
+				if m.RevokeOnRotate.Load() {
+					m.AcceptRefresh.Delete(rt)
+				}
+				m.mu.Lock()
+				m.rotated = append(m.rotated, nrt)
+				m.mu.Unlock()
+				return resp(r, 200, `{"access_token":"fixture-access-`+rt+`","refresh_token":"`+nrt+`","expires_in":3600,"scope":"profile","token_type":"bearer"}`, nil), nil
 			}
 			return resp(r, 200, `{"access_token":"fixture-access-`+rt+`","expires_in":3600,"scope":"profile","token_type":"bearer"}`, nil), nil
 		case "fxa-credentials":
@@ -204,6 +225,13 @@ func (m *Mozilla) controlPlane(r *http.Request) (*http.Response, error) {
 		return resp(r, 200, `{"token":"`+JWT(seq, time.Duration(m.PassTTL.Load())*time.Second)+`"}`, m.quotaHeaders()), nil
 	}
 	return nil, fmt.Errorf("fixture: unexpected control-plane request %s %s", r.Method, r.URL.Redacted())
+}
+
+// Rotated returns the refresh tokens the fixture handed out by rotation, in order.
+func (m *Mozilla) Rotated() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.rotated...)
 }
 
 // Passes returns the Proxy-Authorization passes the proxy saw, in order.
@@ -257,6 +285,13 @@ func (m *Mozilla) serveConnect(w http.ResponseWriter, r *http.Request) {
 	m.Connects.Add(1)
 	if m.ProxyDown.Load() {
 		http.Error(w, "fixture down", http.StatusServiceUnavailable)
+		return
+	}
+	if code := int(m.ProxyStatus.Load()); code != 0 {
+		if code == http.StatusProxyAuthRequired {
+			w.Header().Set("X-Fastly-Proxy-Auth-Failed", "1")
+		}
+		http.Error(w, "fixture forced status", code)
 		return
 	}
 	if !strings.HasPrefix(pass, "e30.") {
