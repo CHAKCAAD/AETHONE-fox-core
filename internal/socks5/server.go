@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Package socks5 is the Milestone-1 proof-of-concept SOCKS5 listener of the
-// AETHONE Fox core. It is deliberately small:
+// Package socks5 is the SOCKS5 listener of the AETHONE Fox core. It is
+// deliberately small:
 //
 //   - RFC 1928 SOCKS5 with ONLY username/password authentication (RFC 1929);
 //     the "no authentication" method is never offered, so a client that does
@@ -11,10 +11,13 @@
 //   - The listener binds to 127.0.0.1 only; any other host is refused before
 //     a socket is opened.
 //
-// In the PoC a CONNECT is dialled directly (the :fox process runs under the
-// AETHONE uid, which the VpnService already excludes from the tunnel). The
-// real Fox transport (Mozilla Guardian/MASQUE, vendored from the pinned
-// upstream) replaces Dialer in a later milestone.
+// The host supplies Dial: in "direct" mode a CONNECT is dialled directly (the
+// :fox process runs under the AETHONE uid, which the VpnService excludes from
+// the tunnel); in "guardian" mode it is a CONNECT tunnel through Mozilla's
+// proxy (internal/guardian). A domain target (ATYP 0x03) is passed to Dial
+// as a name, never resolved here, so in guardian mode Mozilla resolves it.
+// PortAllowed lets the host refuse ports the upstream cannot carry with
+// REP=0x02 at once instead of a slow upstream failure.
 package socks5
 
 import (
@@ -46,6 +49,7 @@ const (
 	RepSucceeded           = 0x00
 	RepGeneralFailure      = 0x01
 	RepNotAllowed          = 0x02
+	RepNetworkUnreachable  = 0x03
 	RepHostUnreachable     = 0x04
 	RepConnectionRefused   = 0x05
 	RepCommandNotSupported = 0x07
@@ -67,6 +71,12 @@ type Config struct {
 	Password         string
 	HandshakeTimeout time.Duration
 	Dial             Dialer
+	// PortAllowed, when set, refuses other destination ports with REP=0x02.
+	PortAllowed func(port uint16) bool
+	// ReplyFor, when set, maps a Dial error to the REP code (default 0x04).
+	ReplyFor func(err error) byte
+	// DialTimeout bounds one Dial (default 20 s).
+	DialTimeout time.Duration
 }
 
 // Stats are cumulative counters, safe to read concurrently.
@@ -101,6 +111,9 @@ func Listen(cfg Config) (*Server, error) {
 	}
 	if cfg.HandshakeTimeout <= 0 {
 		cfg.HandshakeTimeout = 10 * time.Second
+	}
+	if cfg.DialTimeout <= 0 {
+		cfg.DialTimeout = 20 * time.Second
 	}
 	if cfg.Dial == nil {
 		d := &net.Dialer{Timeout: 15 * time.Second}
@@ -191,12 +204,16 @@ func (s *Server) handle(c net.Conn) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.DialTimeout)
 	up, err := s.cfg.Dial(ctx, "tcp", target)
 	cancel()
 	if err != nil {
 		s.stats.rejected.Add(1)
-		reply(c, RepHostUnreachable)
+		rep := byte(RepHostUnreachable)
+		if s.cfg.ReplyFor != nil {
+			rep = s.cfg.ReplyFor(err)
+		}
+		reply(c, rep)
 		return
 	}
 	s.stats.connects.Add(1)
@@ -317,7 +334,7 @@ func (s *Server) request(c net.Conn) (string, bool) {
 		return "", false
 	}
 	port := binary.BigEndian.Uint16(p[:])
-	if port == 0 {
+	if port == 0 || (s.cfg.PortAllowed != nil && !s.cfg.PortAllowed(port)) {
 		s.stats.rejected.Add(1)
 		reply(c, RepNotAllowed)
 		return "", false
@@ -334,8 +351,11 @@ func pipe(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {
 		_, _ = io.Copy(dst, src)
-		if tc, ok := dst.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
+		// Half-close: *net.TCPConn and upstream CONNECT tunnels both have it.
+		if hc, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = hc.CloseWrite()
+		} else {
+			_ = dst.Close()
 		}
 		done <- struct{}{}
 	}

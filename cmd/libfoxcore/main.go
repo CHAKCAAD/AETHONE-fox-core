@@ -31,7 +31,7 @@ func FoxApiLevel() C.int { return C.int(host.APILevel) }
 //export FoxStart
 func FoxStart(cfg *C.char) *C.char {
 	if cfg == nil {
-		return C.CString(`{"ok":false,"error":"nil config","state":"stopped"}`)
+		return C.CString(`{"ok":false,"error":"nil config","error_code":"E_CONFIG","state":"stopped"}`)
 	}
 	return C.CString(host.JSON(host.Start([]byte(C.GoString(cfg)))))
 }
@@ -41,6 +41,23 @@ func FoxStop() *C.char { return C.CString(host.JSON(host.Stop())) }
 
 //export FoxStatus
 func FoxStatus() *C.char { return C.CString(host.JSON(host.CurrentStatus())) }
+
+// FoxRefresh (core_api 2) acts on a running guardian session: a new
+// credential, an immediate pass renewal, or a network change.
+//
+//export FoxRefresh
+func FoxRefresh(req *C.char) *C.char {
+	if req == nil {
+		return C.CString(`{"ok":false,"error":"nil request","error_code":"E_CONFIG"}`)
+	}
+	return C.CString(host.JSON(host.Refresh([]byte(C.GoString(req)))))
+}
+
+// FoxTakeCredential (core_api 2) returns the newest FxA refresh token the
+// core holds. It is the only export whose reply carries a secret.
+//
+//export FoxTakeCredential
+func FoxTakeCredential() *C.char { return C.CString(host.JSON(host.TakeCredential())) }
 
 //export FoxFree
 func FoxFree(p *C.char) { C.free(unsafe.Pointer(p)) }
