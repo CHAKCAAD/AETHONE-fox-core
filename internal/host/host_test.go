@@ -49,7 +49,8 @@ func TestConfigValidation(t *testing.T) {
 		`{}`,
 		`not json`,
 		`{"listen_host":"0.0.0.0","listen_port":0,"socks_username":"user-abcdef01","socks_password":"pass-0123456789abcdef"}`,
-		`{"listen_host":"127.0.0.1","listen_port":0,"socks_username":"short","socks_password":"pass-0123456789abcdef"}`,
+		`{"listen_host":"127.0.0.1","listen_port":0,"socks_username":"","socks_password":"pass-0123456789abcdef"}`,
+		`{"listen_host":"127.0.0.1","listen_port":0,"socks_password":"pass-0123456789abcdef"}`,
 		`{"listen_host":"127.0.0.1","listen_port":0,"socks_username":"user-abcdef01","socks_password":"short"}`,
 		`{"listen_host":"127.0.0.1","listen_port":70000,"socks_username":"user-abcdef01","socks_password":"pass-0123456789abcdef"}`,
 		`{"listen_host":"127.0.0.1","listen_port":0,"socks_username":"user-abcdef01","socks_password":"pass-0123456789abcdef","udp":true}`,
@@ -72,5 +73,27 @@ func TestStatusNeverLeaksCredentials(t *testing.T) {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(js), &m); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The AETHONE loopback gate user ("aethone", 7 bytes) must be accepted: the
+// session secret, not the username, carries the entropy (RFC 1929 1..255).
+func TestGateUsernameAccepted(t *testing.T) {
+	t.Cleanup(func() { Stop() })
+	cfg := `{"listen_host":"127.0.0.1","listen_port":0,"socks_username":"aethone","socks_password":"` +
+		strings.Repeat("ab", 32) + `"}`
+	st := Start([]byte(cfg))
+	if !st.OK {
+		t.Fatalf("gate username refused: %s", JSON(st))
+	}
+	if js := JSON(st); strings.Contains(js, strings.Repeat("ab", 32)) {
+		t.Fatalf("gate secret leaked: %s", js)
+	}
+	Stop()
+	long := `{"listen_host":"127.0.0.1","listen_port":0,"socks_username":"` + strings.Repeat("u", 256) +
+		`","socks_password":"pass-0123456789abcdef"}`
+	if st := Start([]byte(long)); st.OK {
+		Stop()
+		t.Fatal("accepted a 256-byte username (RFC 1929 max is 255)")
 	}
 }

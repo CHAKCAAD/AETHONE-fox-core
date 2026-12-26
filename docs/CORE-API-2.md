@@ -40,7 +40,7 @@ Unknown fields are rejected everywhere (`E_CONFIG`).
 {
   "listen_host": "127.0.0.1",
   "listen_port": 1823,
-  "socks_username": "<per-session random, 8..255 bytes>",
+  "socks_username": "<1..255 bytes; AETHONE sends its loopback-gate user>",
   "socks_password": "<per-session random, 16..255 bytes>",
   "mode": "guardian",
   "guardian": {
@@ -62,7 +62,7 @@ Unknown fields are rejected everywhere (`E_CONFIG`).
 |---|---|
 | `listen_host` | must be `127.0.0.1` |
 | `listen_port` | `0..65535`; `0` = ephemeral, the actual port is reported in `listen` |
-| `socks_username` / `socks_password` | mandatory RFC 1929 credentials, never echoed |
+| `socks_username` / `socks_password` | mandatory RFC 1929 credentials, never echoed. `socks_username` 1..255 bytes (an identifier, not a secret; relaxed from 8..255 in M4.1 so the core can join AETHONE's loopback gate, user `aethone`). `socks_password` 16..255 bytes carries the per-session entropy |
 | `mode` | `"direct"` (default when absent) or `"guardian"`. `guardian` object forbidden in direct mode, required in guardian mode |
 | `guardian.credential` | exactly one of `refresh_token` or `session_token` (16..4096 printable ASCII). Optional `access_token` + `access_expires_at` (Unix s) only with `refresh_token`, as a head start. A `session_token` (from the WebView sign-in) is exchanged once at FxA (`fxa-credentials` grant) for an OAuth refresh+access token; the app should then call `FoxTakeCredential` and store the refresh token instead. |
 | `guardian.endpoint` | Guardian base URL, `https://` only; default `https://vpn.mozilla.org` |
