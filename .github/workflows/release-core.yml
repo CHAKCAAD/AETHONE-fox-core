@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Fox core: test → per-ABI c-shared build (NDK r26d, 16 KB aligned) → signed
+# Fox core: test → per-ABI c-shared build (NDK r26d, 16 KB aligned) → unsigned
+# hash manifest (every run) → signed
 # manifest (ECDSA-P256, key from a protected environment secret) → optional
 # draft GitHub Release.
 #
@@ -35,9 +36,13 @@ on:
         description: "minimum AETHONE build number (pubspec +N, not the ABI-prefixed versionCode)"
         required: true
       publish:
-        description: "create a DRAFT release with the assets"
+        description: "create a DRAFT release with the assets (needs sign)"
         type: boolean
         default: false
+      sign:
+        description: "run the signed-manifest job (needs environment fox-manifest-signing, its secret and the committed public keys). Off = build + unsigned hash manifest only"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -114,8 +119,69 @@ jobs:
           path: dist/${{ matrix.abi }}/libfoxcore.so*
           if-no-files-found: error
 
+  # Unsigned hash manifest for every run (push, pull_request, dispatch): no
+  # environment, no secret, no publish. It is what AETHONE's android/fox-core.lock
+  # is prepared from (docs/PACKAGING-API2.md). The bytes are a function of the
+  # Go source tree, the pinned toolchain, the ABI and VERSION (stamped into the
+  # binary), so the lock is only valid for the exact VERSION shown here.
+  hashes:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: libfoxcore-*
+          path: art
+      - name: hash manifest + proposed fox-core.lock (unsigned)
+        env:
+          VERSION: ${{ inputs.version || format('0.0.0-ci.{0}', github.run_number) }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          API=$(sed -n 's/^const APILevel = \([0-9]*\)$/\1/p' internal/host/host.go)
+          [[ "$API" =~ ^[0-9]+$ ]] || { echo "APILevel not found in internal/host/host.go" >&2; exit 1; }
+          BUILT_TREE=$(git rev-parse 'HEAD^{tree}')
+          # pull_request runs build refs/pull/N/merge. The lock may only cite the
+          # PR head when the head's tree is the tree that was built.
+          SOURCE="$HEAD_SHA"
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$HEAD_SHA"
+            if [ "$(git rev-parse "$HEAD_SHA^{tree}")" != "$BUILT_TREE" ]; then
+              echo "::warning::built merge tree $BUILT_TREE differs from head $HEAD_SHA; lock is NOT pinnable"
+              SOURCE="UNPINNABLE-merge-tree-$BUILT_TREE"
+            fi
+          fi
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          mkdir -p out
+          {
+            echo "# PROPOSED by release-core run $GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT), UNSIGNED."
+            echo "# Valid only once a release v$VERSION carries these exact bytes."
+            echo "# built_commit=$GITHUB_SHA built_tree=$BUILT_TREE go=$GO_VERSION ndk=$NDK_VERSION api=$FOX_API"
+            echo "version=$VERSION"
+            echo "core_api=$API"
+            echo "source_commit=$SOURCE"
+          } > out/fox-core.lock.proposed
+          : > out/SHA256SUMS
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            f="art/libfoxcore-$abi/libfoxcore.so"
+            sha=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c%s "$f")
+            # the build job's own record must agree with the uploaded bytes
+            [ "$(cut -d' ' -f1 "art/libfoxcore-$abi/libfoxcore.so.sha256")" = "$sha" ] || { echo "$abi: artifact differs from build record" >&2; exit 1; }
+            echo "$sha  libfoxcore-$VERSION-$abi.so" >> out/SHA256SUMS
+            echo "$abi $sha $size $BASE/libfoxcore-$VERSION-$abi.so" >> out/fox-core.lock.proposed
+          done
+          cat out/fox-core.lock.proposed
+          { echo '### fox-core.lock (proposed, unsigned)'; echo '```'; cat out/fox-core.lock.proposed; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-core-hashes
+          path: out/*
+          if-no-files-found: error
+
   manifest:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.sign
     needs: build
     runs-on: ubuntu-24.04
     environment: fox-manifest-signing
