@@ -1,7 +1,8 @@
 # Packaging the core_api 2 (Guardian) core for AETHONE
 
-Status: **proposal, nothing published.** No release, draft release or tag
-exists for core_api 2. This document says how AETHONE's
+Status (2026-12-28): **`v0.2.0-guardian.1` published as a PUBLIC PRERELEASE —
+Experimental — Not for Production** (tag on 2ebf39d, provenance method B, see
+§7). No production release exists for core_api 2. This document says how AETHONE's
 `android/fox-core.lock` is produced for a core_api 2 build, what is already
 verified, and what is still open.
 
@@ -242,3 +243,24 @@ are trusted). No key rotation/revocation exists in method B; a bad build is
 handled by deleting the release and moving the AETHONE lock. The ECDSA
 manifest path (§4, `provenance=manifest`) remains for a future production
 release.
+
+### 7.5 Published evidence (0.2.0-guardian.1)
+
+* Release: https://github.com/CHAKCAAD/AETHONE-fox-core/releases/tag/v0.2.0-guardian.1
+  (prerelease, not draft); tag `v0.2.0-guardian.1` → `2ebf39d65e3ea5a724ba1bde4d78ccfa484f7ef4`.
+* Build commit `0c2a57e4ec232f85f7b3dcb525f8fd6be7328c35` (tree `1852e98b`;
+  differs from 2ebf39d only in `.github/` and `docs/`).
+* Runs: 52244191035 (attest + verify, publish=false), 52245183283 (attest,
+  verify, publish-attested, verify-release). Both: all jobs success.
+
+| ABI | sha256 | bytes | attestation (run 52244191035) | attestation (run 52245183283) |
+|---|---|---|---|---|
+| arm64-v8a | `77ee3d8fb048c86a40e5ee2734a957fd4c7850fe3c85fa81f1e170564ba86893` | 11652696 | 87737159 | 87739454 |
+| armeabi-v7a | `93a86db1713d2bb0954ffc39458e5e1d5639e7faacf51dc5a2622e794eac08d1` | 11677476 | 87737172 | 87739466 |
+| x86_64 | `305aab30ae9f3de6ccc3fe5b6c92d868518a75ab1ba7b481dcdefd14c00f14ee` | 12559576 | 87737179 | 87739482 |
+| SHA256SUMS | `27c13f71ab75f1d0b4f16f719c30be384fdf761d84a397dcb064d59da30543da` | 320 | 87737194 | 87739495 |
+
+Attestation URLs: `https://github.com/CHAKCAAD/AETHONE-fox-core/attestations/<id>`.
+The bytes equal the M4.2 reference built at 2ebf39d (runs 52002868078,
+52002878184), i.e. four independent builds on fresh runners, two commits,
+one result.
