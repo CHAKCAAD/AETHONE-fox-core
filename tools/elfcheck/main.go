@@ -12,7 +12,7 @@
 //
 //   - DT_NEEDED ⊆ {libc.so, libdl.so, libm.so, liblog.so}
 //
-//   - the core_api-2 C exports and their seven JNI entry points are exported
+//   - the core_api-2 C exports and their eight JNI entry points are exported
 //
 //     elfcheck -abi arm64-v8a dist/arm64-v8a/libfoxcore.so
 package main
@@ -38,7 +38,7 @@ var allowedNeeded = map[string]bool{"libc.so": true, "libdl.so": true, "libm.so"
 
 var requiredSyms = []string{
 	"FoxVersion", "FoxApiLevel", "FoxStart", "FoxStop", "FoxStatus", "FoxFree",
-	"FoxRefresh", "FoxTakeCredential",
+	"FoxRefresh", "FoxTakeCredential", "FoxAckCredential",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeVersion",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeApiLevel",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeStart",
@@ -46,6 +46,7 @@ var requiredSyms = []string{
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeStatus",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeRefresh",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeTakeCredential",
+	"Java_com_chakcaad_aethone_fox_FoxNative_nativeAckCredential",
 }
 
 func main() {

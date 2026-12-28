@@ -44,8 +44,8 @@
     {
       "path": "aethonebridge/bridge.go",
       "status": "added",
-      "local_sha256": "e03a9502d1d9c2d5eda703f101e8855670ba80f13bc5226cb12af2587ef330cd",
-      "reason": "AETHONE glue: Start/OpenTunnel/UpdateCredential/RenewNow/NetworkChanged/Status/Classify over the vendored engine"
+      "local_sha256": "1ebe520dd7986a78fd6bea2ca18e1416b5dbc1e2d3b5fbd4120f5bee5f559723",
+      "reason": "AETHONE glue: Start/OpenTunnel/UpdateCredential/RenewNow/NetworkChanged/Status/Classify over the vendored engine; M4.2: credential callbacks stop at Engine.Close / failed Start (notifier), Options.BeforeRefresh rotation gate + ErrRotationDeferred, UpdateCredential reports adoption, FxA HTTP 451 -\u003e E_REGION/region"
     },
     {
       "path": "go.mod",
@@ -605,8 +605,8 @@
     {
       "path": "internal/proxy/aethone_memauth.go",
       "status": "added",
-      "local_sha256": "d14e6b55052da201b91ca099e1c7f794c528a98f35e950e6914cdcb800e3e18d",
-      "reason": "in-memory credential (NewMemoryAuth), AcquireMemoryPass, Controller.ReplaceAuth/PassExpiresAt/LastRenewalError, reusing unexported upstream logic; upstream only builds credentials from its on-disk account store. Shape follows DicodePing apps/fox-helper/internal/proxy/dicode.go (GPL-3.0)."
+      "local_sha256": "e32bbc2d36904eb535dc654253ade0a5f1f8fab909c4dff8a636809380d0d1b8",
+      "reason": "in-memory credential (NewMemoryAuth with refresh gate), AcquireMemoryPass, Controller.ReplaceAuth (M4.2: fetches a pass with the new credential before it replaces the controller's, so a refused credential never becomes the renewal credential)/PassExpiresAt/LastRenewalError, runtimeAuth.beforeRefresh, reusing unexported upstream logic; upstream only builds credentials from its on-disk account store. Shape follows DicodePing apps/fox-helper/internal/proxy/dicode.go (GPL-3.0)."
     },
     {
       "path": "internal/proxy/audit_integration_test.go",
@@ -617,10 +617,11 @@
     },
     {
       "path": "internal/proxy/auth.go",
-      "status": "verbatim",
+      "status": "modified",
       "upstream_path": "core/internal/proxy/auth.go",
       "upstream_sha256": "6f32bd4c5e80a5aeab4ffde75bcaed18a9ba53899e16b9c4666a71fc9346cffc",
-      "local_sha256": "6f32bd4c5e80a5aeab4ffde75bcaed18a9ba53899e16b9c4666a71fc9346cffc"
+      "local_sha256": "9afd6d8532d094c7b31e01f405264e4e5b03aca2e687a4ca3d9ea09bc8c5c3f8",
+      "reason": "AETHONE M4.2 rotation gate (CORE-API-2 section 9.7): runtimeAuth gains a `gate` field, refreshRuntimeAuth asks it (auth.beforeRefresh, defined in aethone_memauth.go) before every FxA refresh_token grant and the refreshed auth inherits it. Nil gate = upstream behaviour. 3 hunks, +6 lines."
     },
     {
       "path": "internal/proxy/connections.go",

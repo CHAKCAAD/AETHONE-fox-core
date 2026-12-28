@@ -59,6 +59,18 @@ func FoxRefresh(req *C.char) *C.char {
 //export FoxTakeCredential
 func FoxTakeCredential() *C.char { return C.CString(host.JSON(host.TakeCredential())) }
 
+// FoxAckCredential (core_api 2, revision 2.1, capability "credential_ack")
+// records that the app durably stored the token TAKE returned for
+// {"instance","gen"} (docs/CORE-API-2.md §9.6). Never returns a secret.
+//
+//export FoxAckCredential
+func FoxAckCredential(req *C.char) *C.char {
+	if req == nil {
+		return C.CString(`{"ok":false,"error":"nil request","error_code":"E_CONFIG"}`)
+	}
+	return C.CString(host.JSON(host.AckCredential([]byte(C.GoString(req)))))
+}
+
 //export FoxFree
 func FoxFree(p *C.char) { C.free(unsafe.Pointer(p)) }
 

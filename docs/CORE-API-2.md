@@ -1,7 +1,8 @@
 # libfoxcore — core_api 2 contract
 
-Status: implemented on branch `m4-guardian-core` (not released). Normative for
-`FoxApiLevel() == 2`. Source of truth: `internal/host/host.go`; tests:
+Status: implemented on branch `m4-guardian-core` (not released); revision
+**2.1** (capability `credential_ack`, §9) on branch `m4.2-credential`.
+Normative for `FoxApiLevel() == 2`. Source of truth: `internal/host/host.go`; tests:
 `internal/host/*_test.go`.
 
 ## 1. Compatibility with core_api 1
@@ -23,10 +24,11 @@ core_api 2 is a **superset** of core_api 1:
 | `FoxVersion()` | `nativeVersion(): String` | version string |
 | `FoxApiLevel()` | `nativeApiLevel(): Int` | `2` |
 | `FoxStart(cfg)` | `nativeStart(String): String` | Status JSON. **Blocks** until running or failed (guardian: up to `start_timeout_ms`). |
-| `FoxStop()` | `nativeStop(): String` | Status JSON. Idempotent. Cancels a `FoxStart` in progress (that call then returns `E_STATE`). Drops every credential held. |
+| `FoxStop()` | `nativeStop(): String` | Status JSON. Idempotent. Cancels a `FoxStart` in progress (that call then returns `E_STATE`). **Keeps** the held refresh token (rev. 2.1, §9.3); ignores any credential the stopped engine reports later. |
 | `FoxStatus()` | `nativeStatus(): String` | Status JSON. Never blocks on the network (safe from a UI tick while `FoxStart` runs: shows `"state":"starting"`). |
 | `FoxRefresh(req)` *(new)* | `nativeRefresh(String): String` | Status JSON. Guardian only. |
 | `FoxTakeCredential()` *(new)* | `nativeTakeCredential(): String` | Credential JSON — **the only reply that contains a secret**. |
+| `FoxAckCredential(req)` *(rev. 2.1)* | `nativeAckCredential(String): String` | Ack JSON (§9.6), never a secret. |
 | `FoxFree(p)` | (jni.c calls it) | frees a returned string |
 
 Call from one thread at a time per entry point is not required (the host is
@@ -67,7 +69,8 @@ Unknown fields are rejected everywhere (`E_CONFIG`).
 | `guardian.credential` | exactly one of `refresh_token` or `session_token` (16..4096 printable ASCII). Optional `access_token` + `access_expires_at` (Unix s) only with `refresh_token`, as a head start. A `session_token` (from the WebView sign-in) is exchanged once at FxA (`fxa-credentials` grant) for an OAuth refresh+access token; the app should then call `FoxTakeCredential` and store the refresh token instead. |
 | `guardian.endpoint` | Guardian base URL, `https://` only; default `https://vpn.mozilla.org` |
 | `guardian.server` | `host:port` of one Mozilla proxy; empty = Mozilla's Remote Settings server list (`vpn-serverlist`), location below |
-| `guardian.country` | 2-letter code; empty = Mozilla's recommended location ("REC") |
+| `guardian.country` | exactly two ASCII letters `[A-Za-z]{2}` (rev. 2.1; `"1!"` etc. → `E_CONFIG`), upper-cased; empty = Mozilla's recommended location ("REC") |
+| `guardian.credential_ack` | rev. 2.1, optional bool, default `false`: rotation deferral, §9.7. Send only when `capabilities` ∋ `credential_ack` |
 | `guardian.transports` | ordered subset of `h2`, `h1` (HTTP/2 CONNECT, HTTP/1.1 CONNECT); default `["h2","h1"]` (H2 first, H1 only when H2 itself fails — upstream policy). `h3` is rejected in api 2 |
 | `guardian.dns` | resolvers for the core's own control-plane names (FxA, Guardian, Remote Settings, proxy host). Absent = upstream "Automatic" DoH list above; `[]` = system resolver. Never used for SOCKS targets (Mozilla resolves those) |
 | `guardian.dns_system_fallback` | also ask the system resolver when the DoH servers fail |
@@ -115,7 +118,8 @@ checks it holds no secret), and redacted out of every error message.
 | `quota` | as Guardian last reported (`X-Quota-*`). `known:false` = no headers yet. Also present on a failed Start with `E_QUOTA` |
 | `pass` | ProxyPass lifetime only (never the pass) |
 | `last_error` | `{code, detail, message, at}` of the last failure (failed Start, failed Refresh, or a failed background renewal); `null` when healthy. `detail` is upstream's finer code (`no_network`, `unreachable`, `refused`, `sign_in`, `quota`, `region`, `not_entitled`, `server`, …) |
-| `credential_seq` | increases whenever the core holds a refresh token different from the previous one (initial one, session-token exchange, FxA rotation, `FoxRefresh` credential). When it differs from the value the app stored with its last saved token → call `FoxTakeCredential` |
+| `credential_seq` | = `credential.gen` (§9.2): increases whenever the held refresh token becomes a different string. **Per process**: compare only together with `instance` (rev. 2.1); a value stored by an earlier process means nothing |
+| `instance`, `capabilities`, `credential` | rev. 2.1, §9.4 |
 
 SOCKS replies in guardian mode: success `0x00`; port not carried / CONNECT
 refused by Mozilla (403/407/502) / account problem → `0x02`; no network →
@@ -143,25 +147,237 @@ own before expiry and refreshes the OAuth access token with the refresh token
 | `E_CONFIG` | malformed/unknown config field, bad credential shape, bind failure (port in use) |
 | `E_AUTH` | FxA refused the credential (`invalid_grant`, 400/401/403 → re-sign-in), Guardian 401 after a refresh, Guardian 403 not entitled after activation |
 | `E_QUOTA` | Guardian 429 or a pass with `X-Quota-Remaining: 0` (the reply carries `quota`, incl. `reset_at`) |
-| `E_REGION` | Guardian/FxA HTTP 451 (`unavailable_in_region`) |
+| `E_REGION` | Guardian/FxA HTTP 451 (`unavailable_in_region`); `detail:"region"` (FxA 451 fixed in rev. 2.1, was `E_UPSTREAM`) |
 | `E_UPSTREAM` | network/TLS/proxy failures, server list empty, 5xx, timeouts |
-| `E_STATE` | call-order problem: Start while running/starting, Refresh without a guardian session, Start cancelled by Stop, TakeCredential with nothing held |
+| `E_STATE` | call-order problem: Start while running/starting, Refresh without a guardian session, Start cancelled by Stop, TakeCredential with nothing held; rev. 2.1: ACK problems (`detail`), and a refresh deferred for want of an ACK (`detail:"credential_unacked"`, §9.7) |
 
 ## 7. TakeCredential reply
 
-```json
-{"ok": true, "seq": 2, "refresh_token": "<secret>"}
-{"ok": false, "error": "no credential held", "error_code": "E_STATE", "seq": 2}
-```
+See §9.5 (rev. 2.1 adds `instance`, `gen`, `acked`; `seq` = `gen`).
 Idempotent (returns the newest token every time). The app must store it in
-the Keystore vault and must never log this reply. `FoxStop` clears it.
+its vault, then ACK (§9.6), and must never log this reply. `FoxStop` no longer
+clears it (rev. 2.1); `FoxAckCredential{...,"drop":true}` does.
 
 ## 8. Example sequences
 
-* WebView sign-in → `FoxStart{mode:guardian, credential:{session_token}}` →
-  `credential_seq:1` → `FoxTakeCredential` → Keystore → (`session_token` may be
-  destroyed by the app/FxA).
+* WebView sign-in → `FoxStart{mode:guardian, credential:{session_token}, credential_ack:true}` →
+  `credential:{gen:1, unacked:true}` → `FoxTakeCredential` → vault commit →
+  `FoxAckCredential{instance, gen:1}` → (`session_token` may be destroyed by
+  the app/FxA).
 * Daily start: `FoxStart{credential:{refresh_token}}`.
 * `last_error.code == "E_AUTH"` while running → app re-signs-in →
   `FoxRefresh{credential:{...}}` (tunnels stay up).
 * Network callback (Android `ConnectivityManager`) → `FoxRefresh{network_changed:true}`.
+
+## 9. Durable credential contract — capability `credential_ack` (revision 2.1)
+
+> Status: implemented on `m4.2-credential` (`internal/host/credential.go`,
+> tests `internal/host/credential_test.go` + `runtime_harness_test.go`).
+> Where anything above disagrees with this section, this section wins.
+
+### 9.1 Version decision
+
+**Still `core_api 2`; no manifest bump.** Everything here is additive:
+new reply fields, one new export, one new optional start-config field. A
+reader of revision 2.0 keeps working (it ignores the new fields, never calls
+the new export, never sets the new field). No core_api-2 core was ever
+released (the app's `fox-core.lock` pins the core_api-1 PoC), so there is no
+deployed 2.0 core to stay compatible with; bumping to 3 would only make the
+current app (`SUPPORTED_CORE_APIS = {1, 2}`) refuse the core for no gain.
+
+The app discovers the revision **at runtime**, from the `capabilities` array
+present in every Status reply (also `STATUS` before `START`, which never
+blocks): `"capabilities": ["credential_ack"]`. A core without it is a 2.0
+core: the app must not call `FoxAckCredential` and must not send
+`guardian.credential_ack` (2.0 rejects unknown fields with `E_CONFIG`).
+
+### 9.2 Terms
+
+* **instance** — 16 lowercase hex chars (64 random bits from the OS CSPRNG),
+  drawn once when `libfoxcore.so` is loaded into a process. A new `:fox`
+  process (crash, LMK, OS kill, relaunch) has a new instance. Fits the app
+  vault's 8-byte `coreInstance` field
+  (`java.lang.Long.parseUnsignedLong(instance, 16)`).
+* **gen** — generation of the refresh token the core holds; monotonic within
+  one instance, starts at 0 (nothing held), +1 each time the held refresh
+  token becomes a *different* string (FxA session-token exchange, FxA
+  rotation, or an app-supplied token that the core adopts after it was
+  proven valid). Same token again → no increment. `gen` is meaningless
+  across instances: always compare the pair `(instance, gen)`.
+* **acked** — the app told the core (ACK) that the token of that gen is
+  durable in its vault. A token the app itself passed in (`Start` or
+  `Refresh` credential) is acked by construction.
+* `credential_seq` (2.0 field) is kept and always equals `credential.gen`.
+
+### 9.3 What the core keeps (in memory only, never on disk)
+
+* `newest` = `(gen, token)` — the most recent refresh token: the app's start
+  token after a successful Start, or any FxA output (exchange/rotation),
+  **including a rotation that happened during a Start or Refresh that then
+  failed** (FxA may already have revoked the previous token).
+* `acked` = `(acked_gen, token)` — the last token the app acknowledged.
+* Both survive `FoxStop` and failed `FoxStart` within the process. `FoxStop`
+  never discards an unacknowledged token. They are dropped only by
+  `FoxAckCredential{..., "drop": true}` (sign-out) or by process death.
+* A failed Start never makes its start token `newest` (it is not proven
+  valid); a refused Refresh credential is never stored.
+* Credentials reported by an engine after its session ended (late
+  callback after `FoxStop`, after a cancelled Start, or after the engine was
+  closed) are ignored.
+
+### 9.4 Status reply additions (every Start/Stop/Status/Refresh reply)
+
+```json
+{
+  "instance": "9f3c2a71d04be655",
+  "capabilities": ["credential_ack"],
+  "credential_seq": 3,
+  "credential": {
+    "held": true,
+    "gen": 3,
+    "acked_gen": 2,
+    "unacked": true,
+    "rotation_deferred": false
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `instance` | see §9.2; identical in every reply of one process |
+| `credential.held` | the core holds a refresh token (TAKE would succeed) |
+| `credential.gen` | gen of `newest` (0 = never held one in this instance) |
+| `credential.acked_gen` | highest gen the app acknowledged (0 = none) |
+| `credential.unacked` | `held && gen > acked_gen` → the app must TAKE, persist, ACK |
+| `credential.rotation_deferred` | only with `guardian.credential_ack:true`: the engine needed an FxA refresh but postponed it because the token it would spend is not acked yet (§9.7). Clears after ACK |
+
+### 9.5 TAKE — `FoxTakeCredential()` (JNI `nativeTakeCredential(): String`)
+
+```json
+{"ok": true, "instance": "9f3c2a71d04be655", "gen": 3, "seq": 3, "acked": false, "refresh_token": "<secret>"}
+{"ok": false, "error": "no credential held", "error_code": "E_STATE", "instance": "9f3c2a71d04be655", "gen": 0, "seq": 0, "acked": false}
+```
+Returns `newest`. Idempotent; works while stopped (after Stop / failed
+Start) as long as a token is held. `seq` = `gen` (2.0 readers). `instance`
+and `gen` come from the same atomic snapshot as the token (app rec. C4).
+
+### 9.6 ACK — `FoxAckCredential(req)` (new export)
+
+| C export | JNI (`com.chakcaad.aethone.fox.FoxNative`) | Returns |
+|---|---|---|
+| `char *FoxAckCredential(char *req)` | `nativeAckCredential(String): String` → `Java_com_chakcaad_aethone_fox_FoxNative_nativeAckCredential` | Ack reply JSON (never a secret) |
+
+Request (unknown fields → `E_CONFIG`):
+```json
+{"instance": "9f3c2a71d04be655", "gen": 3}
+{"instance": "9f3c2a71d04be655", "gen": 3, "drop": true}
+```
+Reply:
+```json
+{"ok": true,  "instance": "9f3c2a71d04be655", "gen": 3, "acked_gen": 3, "unacked": false, "held": true}
+{"ok": false, "error": "...", "error_code": "E_STATE", "detail": "instance_mismatch", "instance": "<current>", "gen": 3, "acked_gen": 2, "unacked": true, "held": true}
+```
+
+Rules:
+* `instance` must equal the current instance, else `E_STATE`/`instance_mismatch`
+  (the app is acking a token of a dead process: nothing to do, the new
+  process holds nothing it did not get from the app).
+* `gen` ≥ 1 and ≤ current `gen`, else `E_STATE`/`gen_unknown`
+  (`E_CONFIG` for a non-integer / missing field).
+* `gen` < `acked_gen` → `ok:true`, no change (idempotent, late duplicate).
+* Otherwise `acked_gen = gen`. If `gen == newest.gen`, `newest` is now acked.
+  An ACK of an older gen (`acked_gen < gen < newest.gen`) records that gen as
+  acked and leaves `newest` unacked.
+* `drop:true` additionally requires `gen == newest.gen` (else `E_STATE`/
+  `gen_not_newest`) and then forgets every held token (`held:false`;
+  TAKE → `E_STATE`). For sign-out, after `FoxStop`. A running session keeps
+  working with the token inside the engine; only the core's copy for TAKE is
+  dropped.
+* ACK never blocks on the network and starts nothing by itself: a deferred
+  refresh (§9.7) runs at the engine's next renewal retry (≥ 30 s, upstream
+  backoff) or at once when the app sends `FoxRefresh{"renew":true}` after the
+  ACK (recommended when `rotation_deferred` was true).
+
+### 9.7 Rotation deferral — `guardian.credential_ack` (start config, optional)
+
+```json
+"guardian": { "...": "...", "credential_ack": true }
+```
+Default `false` (2.0 behaviour). Send it only when `capabilities` contains
+`credential_ack`. When `true`, **the core never spends an unacknowledged
+refresh token at FxA**: before every `refresh_token` grant (access-token
+refresh by the renewal loop, the quota check, Guardian-401 recovery), the
+token about to be spent must be acked (a token the app passed in, or one it
+ACKed). Otherwise the refresh is postponed: the renewal attempt fails with
+`last_error {code:"E_STATE", detail:"credential_unacked"}`,
+`credential.rotation_deferred:true`, FxA is **not** contacted, and the engine
+retries on its normal schedule (an ACK clears the flag; `renew` retries at
+once). Open tunnels and the current
+ProxyPass are untouched; nothing is lost while the pass is still valid.
+
+Why: FxA can rotate the refresh token on every refresh and (unknown U8) may
+invalidate the previous one. With deferral, at any moment the token the
+core spends is one the app has durably stored, so at most **one** FxA output
+can ever be outstanding (not yet in the vault). Without deferral two or more
+rotations can pile up between app polls.
+
+Implementation note (engine investigation): the vendored engine refreshes
+only in `refreshRuntimeAuth` (`third_party/.../proxy/auth.go`), reached from
+`FreshRuntimeAuth`, `ensureOAuthToken` (renewal/quota loop) and
+`recoverGuardianRejection`. A one-hook AETHONE patch there makes every
+refresh pass the gate; the engine cannot ask FxA *not* to rotate, it can
+only choose *when* to refresh.
+
+### 9.8 App protocol (fits `FoxCredentialRotation`, vault doc §4, C1–C5)
+
+1. After every reply: if `credential.unacked` →
+   TAKE → vault `beginRotation`/`commit` (only if the token differs; the
+   vault's generation stays the durable order) → ACK `{instance, gen}` from
+   the TAKE reply. ACK **only after** `commit` returned.
+2. Before STOP: no TAKE is needed any more for safety — STOP keeps unacked
+   tokens. Do step 1 after STOP when convenient (C1/C5 are covered: STOP
+   cannot destroy an unacked token).
+3. Start with `credential_ack:true`. Before START, if a STATUS shows
+   `credential.unacked`, do step 1 first and start with the newest token.
+4. Sign-out: STOP, then ACK `{instance, gen, "drop":true}` (or just let the
+   process die), then vault `wipe()`.
+5. A vault failure (`VaultFailed`): do **not** ACK. The core keeps the token
+   and (with deferral) will not rotate past it.
+
+### 9.9 Process death of `:fox` (residual risk, documented)
+
+* All core state is in memory; a new process has a new `instance`, `gen 0`,
+  nothing held. **An FxA output that was not yet TAKEn and committed is
+  lost.** The vault still holds the previous token.
+* If FxA invalidated the previous token on rotation (U8), the next START
+  fails `E_AUTH` → app re-checks → user signs in again. With deferral the
+  loss is bounded to exactly one rotation (the token the app holds is the
+  one that was spent), without deferral it can be more.
+* Window: from the FxA token response until the app's ACK (one status poll
+  + vault fsync). The core cannot close it; only a push from `:fox` to the
+  app (rec. C3) shrinks it.
+
+* Other residual risks: (R2) an FxA refresh already in flight when `FoxStop`
+  lands may rotate the token at FxA after the core stopped listening; that
+  answer is discarded by design (stale session) and the effect is as above
+  (test `TestLateCredentialAfterStopIsIgnored` shows the window; it needs an
+  FxA answer slower than the Stop). (R3) U8 is unverified: whether FxA
+  revokes the previous token on rotation decides how bad any loss is. (R4)
+  The token the app passes in is treated as already durable; if the app
+  starts with a token it has not committed, deferral protects nothing.
+  (R5) `drop` forgets the core's copy only; Go strings cannot be wiped.
+
+### 9.10 Error codes added
+
+| Where | Code / detail |
+|---|---|
+| ACK | `E_CONFIG` malformed request; `E_STATE` + `detail` ∈ `instance_mismatch`, `gen_unknown`, `gen_not_newest` (drop only) |
+| `last_error` while running | `E_STATE` + `detail:"credential_unacked"` (deferral, §9.7) |
+
+### 9.11 App compatibility
+
+| App | Core 2.1 behaviour |
+|---|---|
+| accepts `{1,2}`, 2.0 logic (TAKE on seq change, TAKE before STOP, no ACK) | works unchanged: new fields ignored; STOP no longer empties TAKE (harmless: same token → vault `Unchanged`); no deferral because the app never sets `credential_ack` |
+| 2.1-aware | gate ACK and `credential_ack` on `capabilities` ∋ `credential_ack`; declare `external fun nativeAckCredential(req: String): String` (safe on older libraries as long as it is not called); keep refusing ACK on core_api 1 |
+| `FoxLink`/IPC | needs a new message (e.g. `MSG_ACK_CREDENTIAL = 9`, extend `isKnownRequest`), non-secret reply, allowed only when the loaded core reports the capability |

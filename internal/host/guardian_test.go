@@ -223,6 +223,7 @@ func TestGuardianUpstream502MapsToSocksReply(t *testing.T) {
 }
 
 func TestGuardianRenewalAndCredentialSwapKeepTunnels(t *testing.T) {
+	freshProcess(t)
 	m := fixture.New(t)
 	st := mustStart(t, guardianCfg(m, refreshCred(fixture.RefreshToken), ""))
 	c, rep := socksConnect(t, st.Listen, fixture.EchoHost, 443)
@@ -275,6 +276,7 @@ func TestGuardianRenewalAndCredentialSwapKeepTunnels(t *testing.T) {
 }
 
 func TestGuardianSessionTokenExchangeAndTakeCredential(t *testing.T) {
+	freshProcess(t)
 	m := fixture.New(t)
 	st := mustStart(t, guardianCfg(m, fmt.Sprintf(`{"session_token":%q}`, fixture.SessionToken), ""))
 	assertNoSecrets(t, JSON(st))
@@ -288,9 +290,19 @@ func TestGuardianSessionTokenExchangeAndTakeCredential(t *testing.T) {
 	if !cr.OK || cr.RefreshToken != fixture.SessionRefresh || cr.Seq != st.CredentialSeq {
 		t.Fatalf("take credential: %+v", cr)
 	}
+	if cr.Acked || !st.Credential.Unacked {
+		t.Fatalf("a token from a session-token exchange is unacked until the app ACKs it: %s", JSON(st))
+	}
+	// M4.2: Stop keeps the unacknowledged token; ACK with drop forgets it.
 	Stop()
-	if cr := TakeCredential(); cr.OK || cr.RefreshToken != "" {
-		t.Fatal("Stop must drop the credential")
+	if again := TakeCredential(); !again.OK || again.RefreshToken != fixture.SessionRefresh || again.Gen != cr.Gen {
+		t.Fatal("Stop must keep an unacknowledged token")
+	}
+	if a := AckCredential([]byte(fmt.Sprintf(`{"instance":%q,"gen":%d,"drop":true}`, cr.Instance, cr.Gen))); !a.OK || a.Held || a.Unacked {
+		t.Fatalf("ack+drop: %+v", a)
+	}
+	if cr := TakeCredential(); cr.OK || cr.RefreshToken != "" || cr.ErrorCode != ESTATE {
+		t.Fatal("ack with drop must forget the credential")
 	}
 }
 
@@ -452,7 +464,7 @@ func TestStatusJSONShape(t *testing.T) {
 	if err := json.Unmarshal([]byte(JSON(st)), &obj); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"ok", "state", "engine", "version", "api", "mode", "listen", "tcp_only", "udp", "upstream", "quota", "pass", "credential_seq"} {
+	for _, k := range []string{"ok", "state", "engine", "version", "api", "mode", "listen", "tcp_only", "udp", "upstream", "quota", "pass", "credential_seq", "instance", "capabilities", "credential"} {
 		if _, ok := obj[k]; !ok {
 			t.Errorf("status lacks %q: %s", k, JSON(st))
 		}
