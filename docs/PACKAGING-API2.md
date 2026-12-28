@@ -141,3 +141,104 @@ the signed manifest exists.
 * Cross-run reproducibility is proven for `0.0.0-ci.3` (§2). Re-run step 3
   for every new VERSION.
 * The signed manifest is blocked on keys (see above).
+
+## 7. Provenance (method B): GitHub Artifact Attestations
+
+Approved 2026-12-28 for the **experimental** prerelease `0.2.0-guardian.1`
+only ("Experimental — Not for Production"). No private signing key exists or
+is needed: each file is signed with a short-lived Sigstore (Fulcio)
+certificate issued to the GitHub Actions OIDC identity of the run, logged in
+the public-good Rekor transparency log, and stored in this repo's attestations
+API. Action: `actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6`
+(v4.2.2; `actions/attest-build-provenance` v4 is only a wrapper around it).
+Predicate: SLSA build provenance v1 (`https://slsa.dev/provenance/v1`).
+
+### 7.1 What is attested
+
+`release-core.yml`, `workflow_dispatch` with `provenance=attest`:
+
+| Job | Permissions | Does |
+|---|---|---|
+| `hashes` | contents: read | lock + SHA256SUMS; with `source_commit` set, refuses unless `source_commit` is an ancestor of the run commit and `git diff --stat <source_commit> <run sha> -- . ':!.github' ':!docs'` is empty; then writes `source_commit=<source_commit>` and `build_commit=<run sha>` |
+| `attest` | id-token: write, attestations: write, contents: read | refuses unless each ABI's bytes equal `.github/fox-core-expected/<version>` (sha256 + size); then **one attestation per ABI `.so`** and one for `SHA256SUMS` (subjects named as the release assets) |
+| `verify` | attestations: read, contents: read | `.github/scripts/verify-attestations.sh`: `gh attestation verify` per file pinned to repo, signer workflow, source digest, source ref, OIDC issuer, predicate type, GitHub-hosted runner; jq policy on the certificate; reference re-check; negative tests (wrong digest, wrong workflow, wrong repo, tampered file must all fail) |
+| `publish-attested` (`publish=true`) | contents: write | same guards again, tag must not exist; **public prerelease** (not draft) `v<version>` with the tag created on `source_commit`; assets: 3 × `.so`, `SHA256SUMS`, `fox-core.lock.proposed` |
+| `verify-release` | attestations: read, contents: read | release is prerelease + not draft + title carries the label; tag → `source_commit`; downloads every asset anonymously from `releases/download/…`, `sha256sum -c`, verifies the attestations again |
+
+### 7.2 Source commit vs build commit
+
+* **Source commit** (`2ebf39d65e3ea5a724ba1bde4d78ccfa484f7ef4` for
+  0.2.0-guardian.1): the commit the tag points at and whose source archive is
+  the corresponding source. It is what M4.2 reviewed and tested.
+* **Build commit** (`build_commit=` in the lock, "Build/workflow commit" in the
+  release notes): `github.sha` of the run that built and signed. A
+  `workflow_dispatch` always runs the workflow file *of the dispatched ref*, and
+  2ebf39d's workflow has no attest step, so the build runs from a later commit
+  on the same branch that changes only `.github/` (and `docs/`).
+* The Sigstore certificate's `sourceRepositoryDigest` is **always the build
+  commit**: it comes from the OIDC token of the run, not from what was checked
+  out. Checking out `ref: 2ebf39d` inside the newer workflow would still record
+  the build commit, so the certificate would claim a commit that was not the one
+  compiled. That variant was rejected; the run builds its own tree.
+* Why the two are equivalent: the binary does not depend on `.github/` or
+  `docs/` (`-trimpath -buildvcs=false -buildid= --build-id=none`, version only
+  via `-X …Version=`, no `go:embed` of either). Proven twice: (1) the tree
+  check above, (2) the attested bytes are byte-identical to the M4.2 reference
+  built at 2ebf39d itself (runs 52002868078, 52002878184).
+
+A verifier checks **both**:
+
+```sh
+# 1. provenance of the bytes (identity = repo + workflow + build commit)
+gh attestation verify libfoxcore-0.2.0-guardian.1-arm64-v8a.so \
+  --repo CHAKCAAD/AETHONE-fox-core \
+  --signer-workflow CHAKCAAD/AETHONE-fox-core/.github/workflows/release-core.yml \
+  --source-digest <build commit> --source-ref refs/heads/m4.2-credential \
+  --deny-self-hosted-runners
+# (defaults also enforced: --cert-oidc-issuer https://token.actions.githubusercontent.com,
+#  --predicate-type https://slsa.dev/provenance/v1)
+# equivalent identity pin without --signer-workflow:
+#   --cert-identity-regex '^https://github\.com/CHAKCAAD/AETHONE-fox-core/\.github/workflows/release-core\.yml@refs/heads/m4\.2-credential$'
+# 2. build commit == source commit outside .github/ and docs/
+git diff --stat <source commit> <build commit> -- . ':!.github' ':!docs'   # must print nothing
+git merge-base --is-ancestor <source commit> <build commit>
+# 3. tag -> source commit
+git ls-remote https://github.com/CHAKCAAD/AETHONE-fox-core refs/tags/v0.2.0-guardian.1
+```
+
+Attestations API (public repo; reads need no special permission):
+`GET https://api.github.com/repos/CHAKCAAD/AETHONE-fox-core/attestations/sha256:<hex>`
+returns the Sigstore bundles for a digest; the UI is
+`https://github.com/CHAKCAAD/AETHONE-fox-core/attestations/<id>`.
+
+### 7.3 Build time vs run time
+
+* **Build time (AETHONE CI)**: `android/fox-core.lock` pins sha256 + size per
+  ABI. Before staging, AETHONE CI must run `gh attestation verify` (above) on
+  each downloaded `.so`; the stager rejects any byte that does not match the
+  lock. After the APK is built, CI must check the `lib/<abi>/libfoxcore.so`
+  inside the APK against the lock again (requirement owned by AETHONE).
+* **Run time (device)**: no Sigstore, no network check. The core ships inside
+  the signed APK; Android's APK signature covers it. The app is expected to
+  check that the core reports `version` = `EXPECTED_VERSION`, `core_api` = 2 and capability
+  `credential_ack`. Trust on the device is therefore "the APK signer trusted
+  the lock", and the lock was gated by the attestation at build time.
+
+### 7.4 Threat model (what this does and does not prove)
+
+Protects against: a replaced/modified release asset (sha256 pin + attestation
+digest), an asset built anywhere other than this repo's `release-core.yml` on a
+GitHub-hosted runner, an asset built from a different commit than claimed
+(source digest pin + tree check), silent re-tagging (tag → commit check;
+the lock pins bytes, not tags).
+
+Does **not** protect against: a malicious change merged into this repo and
+then built by the same workflow (provenance says *where* it was built, not that
+the code is good — review is the control); compromise of GitHub Actions /
+Sigstore themselves; anyone with write access dispatching the workflow (the
+identity is the workflow, not a person); `statement.predicate` fields, which
+the workflow can influence (only the certificate and transparency timestamps
+are trusted). No key rotation/revocation exists in method B; a bad build is
+handled by deleting the release and moving the AETHONE lock. The ECDSA
+manifest path (§4, `provenance=manifest`) remains for a future production
+release.

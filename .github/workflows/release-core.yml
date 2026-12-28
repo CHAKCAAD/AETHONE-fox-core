@@ -12,6 +12,20 @@
 #   3. commit the PUBLIC keys (active + standby) under keys/ (see keys/README.md).
 #
 # Actions are pinned by commit SHA (same pins as CHAKCAAD/AETHONE workflows).
+#
+# Provenance method B (provenance=attest, no private key anywhere): GitHub
+# Artifact Attestations (Sigstore, SLSA v1 build provenance) via actions/attest.
+#   attest          one attestation per ABI .so + one for SHA256SUMS, only after
+#                   the bytes equal .github/fox-core-expected/<version>
+#   verify          gh attestation verify, pinned to repo + signer workflow +
+#                   source digest + GitHub-hosted runner, plus negative tests
+#   publish-attested  PUBLIC prerelease, tag v<version> on inputs.source_commit,
+#                   refused unless that commit's tree equals the built tree
+#                   outside .github/ and docs/
+#   verify-release  re-downloads the published assets and verifies them again
+# "source commit" = the commit the tag points at (inputs.source_commit);
+# "build commit"  = github.sha of the run (the workflow that built + signed).
+# See docs/PACKAGING-API2.md "Provenance (method B)".
 name: release-core
 
 on:
@@ -43,6 +57,14 @@ on:
         description: "run the signed-manifest job (needs environment fox-manifest-signing, its secret and the committed public keys). Off = build + unsigned hash manifest only"
         type: boolean
         default: true
+      provenance:
+        description: "manifest = ECDSA manifest path (sign + draft publish); attest = GitHub Artifact Attestations (no key) + public prerelease when publish"
+        type: choice
+        options: [manifest, attest]
+        default: manifest
+      source_commit:
+        description: "attest only: full SHA the release tag points at. Must be an ancestor of the run commit whose tree is identical outside .github/ and docs/"
+        default: ""
 
 permissions:
   contents: read
@@ -129,6 +151,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: libfoxcore-*
@@ -137,6 +161,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version || format('0.0.0-ci.{0}', github.run_number) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -euo pipefail
           API=$(sed -n 's/^const APILevel = \([0-9]*\)$/\1/p' internal/host/host.go)
@@ -152,6 +177,18 @@ jobs:
               SOURCE="UNPINNABLE-merge-tree-$BUILT_TREE"
             fi
           fi
+          # workflow_dispatch with source_commit: the lock cites that commit only
+          # if the built tree equals it outside .github/ and docs/ (bytes do not
+          # depend on either: -trimpath -buildvcs=false, no go:embed of them).
+          if [ -n "${SOURCE_COMMIT:-}" ]; then
+            [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "source_commit must be a full 40-hex SHA" >&2; exit 1; }
+            git merge-base --is-ancestor "$SOURCE_COMMIT" "$GITHUB_SHA" || { echo "source_commit $SOURCE_COMMIT is not an ancestor of $GITHUB_SHA" >&2; exit 1; }
+            DIFF=$(git diff --stat "$SOURCE_COMMIT" "$GITHUB_SHA" -- . ':!.github' ':!docs')
+            [ -z "$DIFF" ] || { echo "tree differs from $SOURCE_COMMIT outside .github/ and docs/:" >&2; echo "$DIFF" >&2; exit 1; }
+            echo "source_commit $SOURCE_COMMIT == build commit $GITHUB_SHA outside .github/ and docs/:"
+            git diff --stat "$SOURCE_COMMIT" "$GITHUB_SHA"
+            SOURCE="$SOURCE_COMMIT"
+          fi
           BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
           mkdir -p out
           {
@@ -161,6 +198,7 @@ jobs:
             echo "version=$VERSION"
             echo "core_api=$API"
             echo "source_commit=$SOURCE"
+            echo "build_commit=$GITHUB_SHA"
           } > out/fox-core.lock.proposed
           : > out/SHA256SUMS
           for abi in arm64-v8a armeabi-v7a x86_64; do
@@ -259,7 +297,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.provenance != 'attest'
     needs: manifest
     runs-on: ubuntu-24.04
     permissions:
@@ -277,3 +315,226 @@ jobs:
             --target "$GITHUB_SHA" --title "Fox core ${{ inputs.version }} (serial ${{ inputs.serial }})" \
             --notes "Unofficial; not Mozilla. GPL-3.0. Corresponding source: AETHONE-fox-core-${{ inputs.version }}-source.tar.gz (commit $GITHUB_SHA)." \
             out/*
+
+  # ---------------------------------------------------------------------------
+  # Provenance method B: GitHub Artifact Attestations (no private key).
+  # ---------------------------------------------------------------------------
+  attest:
+    if: github.event_name == 'workflow_dispatch' && inputs.provenance == 'attest'
+    needs: hashes
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write      # OIDC token -> short-lived Sigstore (Fulcio) certificate
+      attestations: write  # store the attestation in the repo's attestations API
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: libfoxcore-*
+          path: art
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fox-core-hashes
+          path: hashes
+      - name: release-named files; bytes must equal the reference (else nothing is attested)
+        run: |
+          set -euo pipefail
+          EXP=".github/fox-core-expected/$VERSION"
+          [ -f "$EXP" ] || { echo "no reference $EXP for version $VERSION; refusing to attest" >&2; exit 1; }
+          mkdir -p rel
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            f="rel/libfoxcore-$VERSION-$abi.so"
+            cp "art/libfoxcore-$abi/libfoxcore.so" "$f"
+            sha=$(sha256sum "$f" | cut -d' ' -f1); size=$(stat -c%s "$f")
+            read -r _ want wsize < <(awk -v a="$abi" '$1==a' "$EXP")
+            echo "$abi built=$sha/$size reference=$want/$wsize"
+            [ "$sha" = "$want" ] && [ "$size" = "$wsize" ] || { echo "::error::$abi differs from the M4.2 reference" >&2; exit 1; }
+            grep -qx "$abi $sha $size https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/libfoxcore-$VERSION-$abi.so" hashes/fox-core.lock.proposed \
+              || { echo "$abi: lock.proposed disagrees" >&2; exit 1; }
+          done
+          cp hashes/SHA256SUMS hashes/fox-core.lock.proposed rel/
+          (cd rel && sha256sum -c SHA256SUMS)
+          ls -l rel
+      - id: att_arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: rel/libfoxcore-${{ inputs.version }}-arm64-v8a.so
+      - id: att_v7a
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: rel/libfoxcore-${{ inputs.version }}-armeabi-v7a.so
+      - id: att_x86_64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: rel/libfoxcore-${{ inputs.version }}-x86_64.so
+      - id: att_sums
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: rel/SHA256SUMS
+      - name: record attestation ids
+        env:
+          A1: ${{ steps.att_arm64.outputs.attestation-id }} ${{ steps.att_arm64.outputs.attestation-url }}
+          A2: ${{ steps.att_v7a.outputs.attestation-id }} ${{ steps.att_v7a.outputs.attestation-url }}
+          A3: ${{ steps.att_x86_64.outputs.attestation-id }} ${{ steps.att_x86_64.outputs.attestation-url }}
+          A4: ${{ steps.att_sums.outputs.attestation-id }} ${{ steps.att_sums.outputs.attestation-url }}
+          B1: ${{ steps.att_arm64.outputs.bundle-path }}
+          B2: ${{ steps.att_v7a.outputs.bundle-path }}
+          B3: ${{ steps.att_x86_64.outputs.bundle-path }}
+          B4: ${{ steps.att_sums.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          mkdir -p bundles
+          {
+            echo "run_id=$GITHUB_RUN_ID build_commit=$GITHUB_SHA version=$VERSION"
+            echo "arm64-v8a $(sha256sum rel/libfoxcore-$VERSION-arm64-v8a.so | cut -d' ' -f1) $A1"
+            echo "armeabi-v7a $(sha256sum rel/libfoxcore-$VERSION-armeabi-v7a.so | cut -d' ' -f1) $A2"
+            echo "x86_64 $(sha256sum rel/libfoxcore-$VERSION-x86_64.so | cut -d' ' -f1) $A3"
+            echo "SHA256SUMS $(sha256sum rel/SHA256SUMS | cut -d' ' -f1) $A4"
+          } | tee rel/ATTESTATIONS.txt
+          cp "$B1" bundles/arm64-v8a.sigstore.json; cp "$B2" bundles/armeabi-v7a.sigstore.json
+          cp "$B3" bundles/x86_64.sigstore.json;   cp "$B4" bundles/SHA256SUMS.sigstore.json
+          { echo '### attestations'; echo '```'; cat rel/ATTESTATIONS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-core-release-candidate
+          path: rel/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fox-core-attestation-bundles
+          path: bundles/*
+          if-no-files-found: error
+
+  verify:
+    if: github.event_name == 'workflow_dispatch' && inputs.provenance == 'attest'
+    needs: attest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fox-core-release-candidate
+          path: rel
+      - name: gh attestation verify (repo + signer workflow + source digest + hosted runner)
+        run: bash .github/scripts/verify-attestations.sh rel "$GITHUB_SHA" "$GITHUB_REF"
+
+  publish-attested:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.provenance == 'attest'
+    needs: [hashes, attest, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      SRC: ${{ inputs.source_commit }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fox-core-release-candidate
+          path: rel
+      - name: guards (source commit, tree equality, tag absent, bytes = reference)
+        run: |
+          set -euo pipefail
+          [[ "$SRC" =~ ^[0-9a-f]{40}$ ]] || { echo "publish with provenance=attest needs source_commit (full SHA)" >&2; exit 1; }
+          git merge-base --is-ancestor "$SRC" "$GITHUB_SHA"
+          DIFF=$(git diff --stat "$SRC" "$GITHUB_SHA" -- . ':!.github' ':!docs')
+          [ -z "$DIFF" ] || { echo "refusing: tree differs outside .github/docs:"; echo "$DIFF"; exit 1; } >&2
+          echo "only .github/ and docs/ differ between $SRC and $GITHUB_SHA:"; git diff --stat "$SRC" "$GITHUB_SHA"
+          [ -z "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ] || { echo "tag v$VERSION already exists" >&2; exit 1; }
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "release v$VERSION exists" >&2; exit 1; fi
+          grep -qx "source_commit=$SRC" rel/fox-core.lock.proposed
+          grep -qx "build_commit=$GITHUB_SHA" rel/fox-core.lock.proposed
+          EXP=".github/fox-core-expected/$VERSION"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            read -r _ want wsize < <(awk -v a="$abi" '$1==a' "$EXP")
+            [ "$(sha256sum "rel/libfoxcore-$VERSION-$abi.so" | cut -d' ' -f1)" = "$want" ]
+            [ "$(stat -c%s "rel/libfoxcore-$VERSION-$abi.so")" = "$wsize" ]
+          done
+      - name: create PUBLIC prerelease (Experimental — Not for Production)
+        run: |
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"; W="$R/.github/workflows/release-core.yml"
+          sha() { sha256sum "rel/$1" | cut -d' ' -f1; }
+          {
+            echo "## ⚠️ Experimental — Not for Production"
+            echo
+            echo "Fox core $VERSION (core_api 2, revision 2.1, capability \`credential_ack\`). Unofficial; not Mozilla. GPL-3.0."
+            echo "Test/experimental build for AETHONE integration only. Do not use in production."
+            echo
+            echo "| | |"; echo "|---|---|"
+            echo "| Source commit (tag target) | \`$SRC\` |"
+            echo "| Build/workflow commit | \`$GITHUB_SHA\` (tree identical to the source commit outside \`.github/\` and \`docs/\`) |"
+            echo "| Build run | https://github.com/$R/actions/runs/$GITHUB_RUN_ID |"
+            echo "| Toolchain | Go 1.27.2, NDK r26d, API 24, -trimpath -buildvcs=false, 16 KB pages |"
+            echo "| Provenance | GitHub Artifact Attestations (Sigstore, SLSA v1), one per ABI + SHA256SUMS; no private signing key |"
+            echo
+            echo "### SHA-256"
+            echo '```'
+            for abi in arm64-v8a armeabi-v7a x86_64; do f="libfoxcore-$VERSION-$abi.so"; echo "$(sha "$f")  $f  ($(stat -c%s "rel/$f") bytes)"; done
+            echo '```'
+            echo
+            echo "### Verify"
+            echo '```sh'
+            echo "sha256sum -c SHA256SUMS"
+            for f in libfoxcore-$VERSION-arm64-v8a.so libfoxcore-$VERSION-armeabi-v7a.so libfoxcore-$VERSION-x86_64.so SHA256SUMS; do
+              echo "gh attestation verify $f --repo $R --signer-workflow $W --source-digest $GITHUB_SHA --source-ref $GITHUB_REF --deny-self-hosted-runners"
+            done
+            echo '```'
+            echo "The attestation's source digest is the build commit \`$GITHUB_SHA\`. To tie it to the source commit: \`git diff --stat $SRC $GITHUB_SHA -- . ':!.github' ':!docs'\` must print nothing (see docs/PACKAGING-API2.md, Provenance (method B))."
+            echo
+            echo "Corresponding source: this tag's source archive (commit \`$SRC\`)."
+          } > notes.md
+          cat notes.md
+          gh release create "v$VERSION" --repo "$R" --target "$SRC" --prerelease --latest=false \
+            --title "Fox core $VERSION — Experimental — Not for Production" --notes-file notes.md \
+            "rel/libfoxcore-$VERSION-arm64-v8a.so" "rel/libfoxcore-$VERSION-armeabi-v7a.so" "rel/libfoxcore-$VERSION-x86_64.so" \
+            rel/SHA256SUMS rel/fox-core.lock.proposed
+          gh release view "v$VERSION" --repo "$R" --json tagName,isDraft,isPrerelease,name,url,assets --jq '{tagName,isDraft,isPrerelease,name,url,assets:[.assets[]|{name,size}]}'
+
+  verify-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.provenance == 'attest'
+    needs: [publish-attested]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      VERSION: ${{ inputs.version }}
+      SRC: ${{ inputs.source_commit }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: release state + tag -> source commit
+        run: |
+          set -euo pipefail
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,name --jq '.' | tee rel.json
+          jq -e '.isDraft==false and .isPrerelease==true and (.name|contains("Experimental — Not for Production"))' rel.json
+          T=$(git ls-remote origin "refs/tags/v$VERSION^{}" | cut -f1); [ -n "$T" ] || T=$(git ls-remote origin "refs/tags/v$VERSION" | cut -f1)
+          echo "tag v$VERSION -> $T (source_commit $SRC)"; [ "$T" = "$SRC" ]
+      - name: download published assets anonymously (browser_download_url) and verify
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|.name' > assets.txt
+          cat assets.txt
+          [ "$(wc -l < assets.txt)" = 5 ] || { echo "expected exactly 5 assets" >&2; exit 1; }
+          while read -r name; do
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$name"
+            curl -fsSL --retry 3 -o "dl/$name" "$url"   # no token: public download path
+            echo "$(sha256sum "dl/$name" | cut -d' ' -f1) $(stat -c%s "dl/$name") $url"
+          done < assets.txt
+          (cd dl && sha256sum -c SHA256SUMS)
+          bash .github/scripts/verify-attestations.sh dl "$GITHUB_SHA" "$GITHUB_REF"
