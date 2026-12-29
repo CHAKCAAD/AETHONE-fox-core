@@ -156,6 +156,27 @@ func TestHarnessEndToEnd(t *testing.T) {
 	if snap.Unexpected != 0 {
 		t.Fatalf("unexpected control-plane requests: %d", snap.Unexpected)
 	}
+	// M4.5 task 4: the happy path (START, rotation, TAKE/ACK, data, renew)
+	// addresses EXACTLY two control-plane endpoints — E1 (FxA OAuth refresh)
+	// and E3 (Guardian pass, here at the test endpoint). Anything else (E1b
+	// /v1/token, the challenge solver, Guardian status/activate, Remote
+	// Settings, device registration) fails the test. Hosts/paths only.
+	want := map[string]bool{"api.accounts.firefox.com/v1/oauth/token": true, "guardian.harness.invalid/api/v1/fpn/token": true}
+	for hp := range hosts {
+		if !want[hp] {
+			t.Fatalf("control-plane endpoint outside {E1,E3}: %s", hp)
+		}
+	}
+	for hp := range hosts {
+		n := 0
+		for _, rec := range snap.Records {
+			if rec.OriginalHost+rec.Path == hp {
+				n++
+			}
+		}
+		t.Logf("E-ENDPOINT %s x%d", hp, n)
+	}
+	t.Logf("E-SUMMARY records=%d rotations=%d unexpected=%d", len(snap.Records), snap.Rotations, snap.Unexpected)
 	if out := host.JSON(host.CurrentStatus()); strings.Contains(out, "FMOCK-") {
 		t.Fatal("status leaks a token")
 	}
