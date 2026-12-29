@@ -38,7 +38,7 @@ var allowedNeeded = map[string]bool{"libc.so": true, "libdl.so": true, "libm.so"
 
 var requiredSyms = []string{
 	"FoxVersion", "FoxApiLevel", "FoxStart", "FoxStop", "FoxStatus", "FoxFree",
-	"FoxRefresh", "FoxTakeCredential", "FoxAckCredential",
+	"FoxRefresh", "FoxTakeCredential", "FoxAckCredential", "FoxExchangeSession",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeVersion",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeApiLevel",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeStart",
@@ -47,6 +47,7 @@ var requiredSyms = []string{
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeRefresh",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeTakeCredential",
 	"Java_com_chakcaad_aethone_fox_FoxNative_nativeAckCredential",
+	"Java_com_chakcaad_aethone_fox_FoxNative_nativeExchangeSession",
 }
 
 func main() {

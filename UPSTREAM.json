@@ -48,6 +48,12 @@
       "reason": "AETHONE glue: Start/OpenTunnel/UpdateCredential/RenewNow/NetworkChanged/Status/Classify over the vendored engine; M4.2: credential callbacks stop at Engine.Close / failed Start (notifier), Options.BeforeRefresh rotation gate + ErrRotationDeferred, UpdateCredential reports adoption, FxA HTTP 451 -\u003e E_REGION/region"
     },
     {
+      "path": "aethonebridge/session.go",
+      "status": "added",
+      "local_sha256": "aa15e3904fd5261070e3f341a45e4a21c4cf09845cf20e3f7f99310a464ba24b",
+      "reason": "AETHONE M4.6 (CORE-API-2 rev. 2.2, session_exchange): exports the vendored fxa package's existing SessionVerified/DestroySession/OAuthToken/Errno/HTTPStatus to the host for the decoupled browser-sign-in exchange, plus ConfigureControlPlane (resolver settings without an engine). No vendored file changed."
+    },
+    {
       "path": "go.mod",
       "status": "modified",
       "upstream_path": "core/go.mod",

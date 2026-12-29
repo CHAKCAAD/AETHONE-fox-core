@@ -71,22 +71,33 @@ type Mozilla struct {
 	AccessTTL  atomic.Int64 // expires_in (s) of every access token FxA hands out; default 3600
 	OAuthDelay atomic.Int64 // ms every OAuth request waits before it is answered, ignoring cancellation (an answer that arrives late)
 
+	// M4.6 session-exchange knobs (CORE-API-2 §10): the session is
+	// "unconfirmed" for this many /recovery_email/status checks, then verified.
+	SessionUnverifiedChecks atomic.Int32
+	// The fxa-credentials grant answers errno 138 this many more times after
+	// the status already said verified (FxA replication lag).
+	GrantUnverifiedLag atomic.Int32
+	SessionInvalid     atomic.Bool  // every session-authenticated call answers 401 errno 110
+	StatusDelay        atomic.Int64 // ms each status check waits (honours cancellation)
+
 	// Counters / records.
-	OAuthCalls       atomic.Int32
-	SessionExchanges atomic.Int32
-	GuardianCalls    atomic.Int32
-	DoubledPathCalls atomic.Int32
-	Connects         atomic.Int32
-	mu               sync.Mutex
-	passes           []string
-	authorities      []string
-	protos           []int
-	lastUA           string
-	echo             net.Listener
-	srv              *httptest.Server
-	passSeq          atomic.Int64
-	rotSeq           atomic.Int64
-	rotated          []string
+	SessionStatusCalls  atomic.Int32
+	SessionDestroyCalls atomic.Int32
+	OAuthCalls          atomic.Int32
+	SessionExchanges    atomic.Int32
+	GuardianCalls       atomic.Int32
+	DoubledPathCalls    atomic.Int32
+	Connects            atomic.Int32
+	mu                  sync.Mutex
+	passes              []string
+	authorities         []string
+	protos              []int
+	lastUA              string
+	echo                net.Listener
+	srv                 *httptest.Server
+	passSeq             atomic.Int64
+	rotSeq              atomic.Int64
+	rotated             []string
 }
 
 // New starts the fixture and installs it as the control-plane transport and
@@ -174,8 +185,37 @@ func (m *Mozilla) quotaHeaders() http.Header {
 	return h
 }
 
+// sessionHawk reports whether r carries a Hawk header (the fixture cannot
+// verify the MAC; it checks the scheme only, like the grant below).
+func sessionHawk(r *http.Request) bool {
+	return strings.HasPrefix(r.Header.Get("Authorization"), "Hawk ")
+}
+
 func (m *Mozilla) controlPlane(r *http.Request) (*http.Response, error) {
 	switch {
+	case r.URL.String() == "https://api.accounts.firefox.com/v1/recovery_email/status" && r.Method == http.MethodGet:
+		m.SessionStatusCalls.Add(1)
+		if d := m.StatusDelay.Load(); d > 0 {
+			select {
+			case <-time.After(time.Duration(d) * time.Millisecond):
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		if !sessionHawk(r) || m.SessionInvalid.Load() || m.SessionDestroyCalls.Load() > 0 {
+			return resp(r, 401, `{"code":401,"errno":110,"message":"Invalid authentication token"}`, nil), nil
+		}
+		if m.SessionUnverifiedChecks.Add(-1) >= 0 {
+			return resp(r, 200, `{"email":"fixture@example.invalid","verified":false,"sessionVerified":false,"emailVerified":true}`, nil), nil
+		}
+		m.SessionUnverifiedChecks.Store(0)
+		return resp(r, 200, `{"email":"fixture@example.invalid","verified":true,"sessionVerified":true,"emailVerified":true}`, nil), nil
+	case r.URL.String() == "https://api.accounts.firefox.com/v1/session/destroy" && r.Method == http.MethodPost:
+		if !sessionHawk(r) || m.SessionInvalid.Load() {
+			return resp(r, 401, `{"code":401,"errno":110,"message":"Invalid authentication token"}`, nil), nil
+		}
+		m.SessionDestroyCalls.Add(1)
+		return resp(r, 200, `{}`, nil), nil
 	case r.URL.String() == OAuthURL && r.Method == http.MethodPost:
 		m.OAuthCalls.Add(1)
 		if d := m.OAuthDelay.Load(); d > 0 {
@@ -214,6 +254,13 @@ func (m *Mozilla) controlPlane(r *http.Request) (*http.Response, error) {
 			if !strings.HasPrefix(r.Header.Get("Authorization"), "Hawk ") {
 				return resp(r, 401, `{"errno":110,"message":"missing hawk"}`, nil), nil
 			}
+			if m.SessionInvalid.Load() || m.SessionDestroyCalls.Load() > 0 {
+				return resp(r, 401, `{"code":401,"errno":110,"message":"Invalid authentication token"}`, nil), nil
+			}
+			if m.SessionUnverifiedChecks.Load() > 0 || m.GrantUnverifiedLag.Add(-1) >= 0 {
+				return resp(r, 400, `{"code":400,"errno":138,"message":"Unconfirmed session"}`, nil), nil
+			}
+			m.GrantUnverifiedLag.Store(0)
 			m.SessionExchanges.Add(1)
 			return resp(r, 200, `{"access_token":"fixture-access-session","refresh_token":"`+SessionRefresh+`","expires_in":`+ttl+`,"scope":"profile","token_type":"bearer"}`, nil), nil
 		}

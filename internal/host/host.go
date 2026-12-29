@@ -14,6 +14,7 @@
 //	Refresh(request)     -> Status   (guardian: new credential / renew / network change)
 //	TakeCredential()     -> Credential reply (the ONLY call that returns a secret)
 //	AckCredential(req)   -> Ack reply (revision 2.1, capability credential_ack)
+//	ExchangeSession(req) -> Exchange reply (revision 2.2, capability session_exchange)
 //
 // Secrets (SOCKS credentials, FxA tokens, ProxyPass) are never echoed in a
 // Status, never logged, and never written to disk by the core.
@@ -457,6 +458,10 @@ func Start(raw []byte) Status {
 		defer mu.Unlock()
 		return status(false, ESTATE, errors.New("already running"), nil)
 	}
+	if exchanging {
+		defer mu.Unlock()
+		return status(false, ESTATE, errors.New("a session exchange is in progress (FoxStop cancels it)"), nil)
+	}
 	c, err := parse(raw)
 	if err != nil {
 		var sec []string
@@ -565,6 +570,7 @@ func Start(raw []byte) Status {
 func Stop() Status {
 	mu.Lock()
 	defer mu.Unlock()
+	cancelExchangeLocked() // rev. 2.2: Stop also cancels a session exchange
 	if starting && startCancel != nil {
 		startCancel()
 		starting, startCancel = false, nil

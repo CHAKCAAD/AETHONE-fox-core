@@ -71,6 +71,20 @@ func FoxAckCredential(req *C.char) *C.char {
 	return C.CString(host.JSON(host.AckCredential([]byte(C.GoString(req)))))
 }
 
+// FoxExchangeSession (core_api 2, revision 2.2, capability
+// "session_exchange") confirms an FxA session token from AETHONE's browser
+// sign-in, exchanges it for a refresh token held for TAKE/ACK and ends the
+// session, without starting a VPN session (docs/CORE-API-2.md §10). Blocks
+// up to wait_ms. Never returns a secret.
+//
+//export FoxExchangeSession
+func FoxExchangeSession(req *C.char) *C.char {
+	if req == nil {
+		return C.CString(`{"ok":false,"error":"nil request","error_code":"E_CONFIG"}`)
+	}
+	return C.CString(host.JSON(host.ExchangeSession([]byte(C.GoString(req)))))
+}
+
 //export FoxFree
 func FoxFree(p *C.char) { C.free(unsafe.Pointer(p)) }
 

@@ -381,3 +381,75 @@ only choose *when* to refresh.
 | accepts `{1,2}`, 2.0 logic (TAKE on seq change, TAKE before STOP, no ACK) | works unchanged: new fields ignored; STOP no longer empties TAKE (harmless: same token → vault `Unchanged`); no deferral because the app never sets `credential_ack` |
 | 2.1-aware | gate ACK and `credential_ack` on `capabilities` ∋ `credential_ack`; declare `external fun nativeAckCredential(req: String): String` (safe on older libraries as long as it is not called); keep refusing ACK on core_api 1 |
 | `FoxLink`/IPC | needs a new message (e.g. `MSG_ACK_CREDENTIAL = 9`, extend `isKnownRequest`), non-secret reply, allowed only when the loaded core reports the capability |
+
+## 10. Session exchange — capability `session_exchange` (revision 2.2, M4.6)
+
+> Status: implemented on branch `m4.6-session-exchange` (NOT released, NOT
+> in any attested build; the app's release lock still pins
+> v0.2.0-guardian.1, which lacks it). Source `internal/host/exchange.go`,
+> `third_party/arman/core/aethonebridge/session.go` (AETHONE-original,
+> UPSTREAM.json status `added`; no vendored file changed); tests
+> `internal/host/exchange_test.go` against the offline fixture. Additive:
+> still `core_api 2`, no manifest bump, same reasoning as §9.1.
+
+### 10.1 Why
+AETHONE's browser sign-in (app design `docs/M4.6-AUTH-ARCHITECTURE.md`)
+captures an FxA **session token** from Mozilla's sign-in page. Rev. 2.0 could
+consume it only inside `FoxStart` (`guardian.credential.session_token`),
+which (a) couples the sign-in to a VPN start, (b) exchanges at once — FxA
+refuses the grant (errno 138/104) while the page still waits for an
+email/authenticator code — and (c) never ends the session at FxA (it stays
+in the account's connected services). §10 removes all three without changing
+the §9 TAKE/ACK contract.
+
+### 10.2 Entry point
+| C export | JNI | Returns |
+|---|---|---|
+| `char *FoxExchangeSession(char *req)` | `nativeExchangeSession(String): String` | Exchange reply (never a secret). **Blocks** up to `wait_ms` (+ one grant, + ≤10 s session end). |
+
+Request (unknown fields → `E_CONFIG`):
+```json
+{"session_token": "<64 lowercase hex>", "wait_ms": 0, "destroy_session": true, "dns": [...], "dns_system_fallback": false}
+```
+| Field | Rule |
+|---|---|
+| `session_token` | exactly 64 lowercase hex (FxA session token shape) |
+| `wait_ms` | 0..900000; 0 = one status check; otherwise the core re-checks every 3 s until confirmed or the wait ends |
+| `destroy_session` | default `true`: after the refresh token is held, `POST /v1/session/destroy` (best effort) |
+| `dns`, `dns_system_fallback` | as `guardian.dns` (§3); the exchange never uses the system resolver unless asked |
+
+### 10.3 Behaviour
+1. Refused with `E_STATE`/`busy` while a Start, a running session or another
+   exchange exists; `FoxStart` is refused while an exchange runs.
+2. `GET /v1/recovery_email/status` (Hawk) until `verified:true` or `wait_ms`
+   ends. Not confirmed → `E_AUTH`/`session_unverified` (retryable: the app
+   asks again after the person entered the code). Any FxA 4xx errno other
+   than 104/138 → `E_AUTH`/`session_invalid` (never retried).
+3. `fxa-credentials` grant (vendored `fxa.OAuthToken`); a 104/138 answer right
+   after "verified" is retried up to 5× (3 s apart).
+4. The refresh token becomes `newest` (new `gen`, **unacked**). The app TAKEs,
+   commits to its vault, ACKs — §9.5/§9.6/§9.8 unchanged. Nothing on disk.
+5. Session ended at FxA (`session_destroyed` reports it).
+6. `FoxStop` cancels an exchange in progress (`E_STATE`/`cancelled`); a
+   cancelled exchange never reaches the grant if cancelled while waiting.
+
+### 10.4 Reply
+```json
+{"ok": true, "instance": "…", "gen": 1, "acked_gen": 0, "unacked": true, "held": true,
+ "verified": true, "session_destroyed": true, "checks": 2}
+```
+Errors add `error` (redacted), `error_code`, `detail`.
+
+### 10.5 Details
+`session_unverified`, `session_invalid`, `cancelled`, `busy`; network/5xx →
+`E_UPSTREAM`; HTTP 451 → `E_REGION`.
+
+### 10.6 Residual risks
+* Same process-death window as §9.9 between the grant and the app's ACK: an
+  exchanged token not yet TAKEn is lost; the session was already destroyed,
+  so the person signs in again (one page visit; nothing else lost).
+* The core does not verify the account identity (email/uid) the page claimed;
+  the app must not key anything on the page's email beyond display (design
+  doc §5).
+* Real FxA behaviour of every step is NOT TESTED (no Mozilla traffic by rule);
+  only the offline fixture exercised it.
