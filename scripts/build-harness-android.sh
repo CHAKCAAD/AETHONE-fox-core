@@ -52,5 +52,9 @@ rm -f "$OUT/libfoxcore.h"
 CGO_ENABLED=0 go run ./tools/elfcheck -abi "$ABI" "$OUT/libfoxcore.so"
 # the harness marker must be in the harness build
 grep -aq "test_harness" "$OUT/libfoxcore.so" || { echo "harness build lacks the test_harness marker" >&2; exit 1; }
-env CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$OUT/fakemozilla" ./cmd/fakemozilla
+# -R 0x4000: 16 KB segment rounding. A default (4 KB-rounded) static Linux Go
+# binary dies with SIGSEGV (SEGV_ACCERR) in its first init on a 16 KB-page
+# Android kernel (seen on the ps16k emulator image, run 52490962103; same
+# cause as AETHONE's lyrebird "-R 0x4000" fix).
+env CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -R 0x4000" -o "$OUT/fakemozilla" ./cmd/fakemozilla
 (cd "$OUT" && sha256sum libfoxcore.so fakemozilla | tee SHA256SUMS)
