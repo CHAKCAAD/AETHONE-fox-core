@@ -41,8 +41,9 @@ func TestCredentialCapabilityAndInstance(t *testing.T) {
 			t.Fatalf("instance not lowercase hex: %q", a.Instance)
 		}
 	}
-	// rev. 2.2 adds session_exchange after credential_ack (order is part of the contract).
-	if len(a.Capabilities) != 2 || a.Capabilities[0] != CapCredentialAck || a.Capabilities[1] != CapSessionExchange {
+	// rev. 2.2 adds session_exchange after credential_ack, rev. 2.3 draft
+	// session_end after it (order is part of the contract).
+	if len(a.Capabilities) != 3 || a.Capabilities[0] != CapCredentialAck || a.Capabilities[1] != CapSessionExchange || a.Capabilities[2] != CapSessionEnd {
 		t.Fatalf("capabilities: %v", a.Capabilities)
 	}
 	if a.Credential == nil || a.Credential.Held || a.Credential.Gen != 0 || a.CredentialSeq != 0 {
