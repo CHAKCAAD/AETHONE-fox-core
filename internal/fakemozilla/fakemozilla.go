@@ -193,6 +193,22 @@ type Server struct {
 	// answer verified:false; SessionInvalid = every session call → 401/110.
 	SessionUnverified atomic.Int64
 	SessionInvalid    atomic.Bool
+	// M4.6.2 fault knobs for AETHONE's Kotlin -> JNI -> core mock E2E
+	// (test-only; the fake is never linked into libfoxcore.so):
+	// StatusDelayMs = every /recovery_email/status answer waits this long
+	// (late reply / timeout; the wait ends early when the client goes away);
+	// StatusDrop = the next N status calls get their TCP connection closed
+	// without an answer (lost connection); StatusMalformed = the next N
+	// status calls get a truncated JSON body; GrantDelayMs = the
+	// fxa-credentials grant waits this long; SessionEmailAlt = the status
+	// reply names another account (other-user@fakemozilla.invalid).
+	StatusDelayMs   atomic.Int64
+	StatusDrop      atomic.Int64
+	StatusMalformed atomic.Int64
+	GrantDelayMs    atomic.Int64
+	SessionEmailAlt atomic.Bool
+	// StatusDelayOnceMs = only the NEXT status call waits this long (one-shot).
+	StatusDelayOnceMs atomic.Int64
 
 	mu         sync.Mutex
 	accepted   map[string]bool // refresh token -> valid
@@ -394,9 +410,64 @@ func (s *Server) sessionGone(id string) bool {
 	return s.ended[id]
 }
 
+// takeOne decrements a count knob; true = this call is one of the N.
+func takeOne(k *atomic.Int64) bool {
+	for {
+		v := k.Load()
+		if v <= 0 {
+			return false
+		}
+		if k.CompareAndSwap(v, v-1) {
+			return true
+		}
+	}
+}
+
+// wait sleeps ms milliseconds unless the client goes away first.
+func wait(r *http.Request, ms int64) bool {
+	if ms <= 0 {
+		return true
+	}
+	select {
+	case <-time.After(time.Duration(ms) * time.Millisecond):
+		return true
+	case <-r.Context().Done():
+		return false
+	}
+}
+
 func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request, rec *Record) {
 	id := hawkID(r)
 	rec.TokenFP = id
+	if takeOne(&s.StatusDrop) {
+		rec.Status = 0
+		rec.Note = "connection dropped (status_drop knob)"
+		if hj, ok := w.(http.Hijacker); ok {
+			if c, _, err := hj.Hijack(); err == nil {
+				_ = c.Close()
+				return
+			}
+		}
+		panic(http.ErrAbortHandler) // HTTP/2: abort the stream
+	}
+	if d := s.StatusDelayOnceMs.Swap(0); d > 0 && !wait(r, d) {
+		rec.Status = 0
+		rec.Note = "client gone during status_delay_once_ms"
+		return
+	}
+	if !wait(r, s.StatusDelayMs.Load()) {
+		rec.Status = 0
+		rec.Note = "client gone during status_delay_ms"
+		return
+	}
+	if takeOne(&s.StatusMalformed) {
+		rec.Status = 200
+		rec.Note = "malformed body (status_malformed knob)"
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"email":"mock-user@fake`))
+		return
+	}
 	if id == "" || s.SessionInvalid.Load() || s.sessionGone(id) {
 		rec.Status = 401
 		writeJSON(w, 401, map[string]any{"code": 401, "errno": 110, "message": "Invalid authentication token"}, nil)
@@ -408,7 +479,11 @@ func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request, rec *Reco
 	}
 	rec.Status = 200
 	rec.Note = fmt.Sprintf("session status verified=%v", verified)
-	writeJSON(w, 200, map[string]any{"email": "mock-user@fakemozilla.invalid", "verified": verified, "sessionVerified": verified, "emailVerified": true}, nil)
+	email := "mock-user@fakemozilla.invalid"
+	if s.SessionEmailAlt.Load() {
+		email = "other-user@fakemozilla.invalid"
+	}
+	writeJSON(w, 200, map[string]any{"email": email, "verified": verified, "sessionVerified": verified, "emailVerified": true}, nil)
 }
 
 func (s *Server) sessionDestroy(w http.ResponseWriter, r *http.Request, rec *Record) {
@@ -487,6 +562,11 @@ func (s *Server) oauth(w http.ResponseWriter, r *http.Request, rec *Record) {
 		}
 		answer("")
 	case "fxa-credentials":
+		if !wait(r, s.GrantDelayMs.Load()) {
+			rec.Status = 0
+			rec.Note = "client gone during grant_delay_ms"
+			return
+		}
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Hawk ") {
 			rec.Status = 401
 			writeJSON(w, 401, map[string]any{"errno": 110, "message": "missing hawk"}, nil)
@@ -697,7 +777,10 @@ func (s *Server) Snapshot() State {
 	}
 	st.Knobs = map[string]int64{"rotate": b(s.Rotate.Load()), "revoke": b(s.RevokeOnRotate.Load()), "access_ttl": s.AccessTTL.Load(),
 		"pass_ttl": s.PassTTL.Load(), "oauth_status": int64(s.OAuthStatus.Load()), "guardian_status": int64(s.GuardianStatus.Load()), "proxy_status": int64(s.ProxyStatus.Load()),
-		"session_unverified": s.SessionUnverified.Load(), "session_invalid": b(s.SessionInvalid.Load())}
+		"session_unverified": s.SessionUnverified.Load(), "session_invalid": b(s.SessionInvalid.Load()),
+		"status_delay_ms": s.StatusDelayMs.Load(), "status_drop": s.StatusDrop.Load(), "status_malformed": s.StatusMalformed.Load(),
+		"grant_delay_ms": s.GrantDelayMs.Load(), "session_email_alt": b(s.SessionEmailAlt.Load()),
+		"status_delay_once_ms": s.StatusDelayOnceMs.Load()}
 	return st
 }
 
@@ -726,6 +809,18 @@ func (s *Server) SetKnob(name, value string) error {
 		s.SessionUnverified.Store(v)
 	case "session_invalid":
 		s.SessionInvalid.Store(v != 0)
+	case "status_delay_ms":
+		s.StatusDelayMs.Store(v)
+	case "status_drop":
+		s.StatusDrop.Store(v)
+	case "status_malformed":
+		s.StatusMalformed.Store(v)
+	case "grant_delay_ms":
+		s.GrantDelayMs.Store(v)
+	case "session_email_alt":
+		s.SessionEmailAlt.Store(v != 0)
+	case "status_delay_once_ms":
+		s.StatusDelayOnceMs.Store(v)
 	default:
 		return errors.New("unknown knob " + name)
 	}
