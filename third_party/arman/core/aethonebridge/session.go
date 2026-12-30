@@ -35,6 +35,12 @@ func SessionConfirmed(ctx context.Context, sessionToken string) (bool, error) {
 	return fxa.SessionVerified(fxa.WithRequestTimeout(ctx, proxy.APIRequestTimeout), sessionToken)
 }
 
+// SessionConfirmedAccount is SessionConfirmed plus the email FxA reports
+// for the session's account (M4.6.1, rev. 2.3 draft). Same single request.
+func SessionConfirmedAccount(ctx context.Context, sessionToken string) (bool, string, error) {
+	return fxa.SessionAccount(fxa.WithRequestTimeout(ctx, proxy.APIRequestTimeout), sessionToken)
+}
+
 // ExchangeSession turns a confirmed session token into OAuth tokens
 // (fxa-credentials grant). It is Exchange restricted to session tokens.
 func ExchangeSession(ctx context.Context, sessionToken string) (Credential, error) {

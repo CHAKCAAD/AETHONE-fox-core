@@ -61,6 +61,14 @@ type credState struct {
 	attempt    int64    // session/attempt whose engine may report credentials (0 = none)
 	deferred   bool     // a refresh was postponed for want of an ACK
 	nextID     int64
+	// rev. 2.3 draft (M4.6.1): the session token this instance exchanged
+	// last (sha256 hex, never the token), the gen its refresh token got and
+	// the account email FxA reported. Lets a repeated FoxExchangeSession of
+	// the same session answer without a second grant (idempotent retry after
+	// a lost reply or an app restart while :fox lived). Dies with the process.
+	exchangedFP    string
+	exchangedGen   int64
+	exchangedEmail string
 }
 
 var (

@@ -188,6 +188,11 @@ type Server struct {
 	OAuthStatus    atomic.Int32
 	GuardianStatus atomic.Int32
 	ProxyStatus    atomic.Int32
+	// M4.6.1 browser sign-in session endpoints (rev. 2.3 draft):
+	// SessionUnverified = how many /recovery_email/status checks still
+	// answer verified:false; SessionInvalid = every session call → 401/110.
+	SessionUnverified atomic.Int64
+	SessionInvalid    atomic.Bool
 
 	mu         sync.Mutex
 	accepted   map[string]bool // refresh token -> valid
@@ -200,6 +205,7 @@ type Server struct {
 	passSeq    atomic.Int64
 	tokSeq     atomic.Int64
 	unexpected atomic.Int32
+	ended      map[string]bool // Hawk id fingerprints of destroyed sessions
 
 	cp, proxy, ctl net.Listener
 	srvs           []*http.Server
@@ -340,6 +346,10 @@ func (s *Server) serveControlPlane(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && (r.URL.Path == "/v1/oauth/token" || r.URL.Path == "/v1/token"):
 		s.oauth(w, r, &rec)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/recovery_email/status":
+		s.sessionStatus(w, r, &rec)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/session/destroy":
+		s.sessionDestroy(w, r, &rec)
 	case r.URL.Path == "/api/v1/fpn/token" || r.URL.Path == "//api/v1/fpn/token":
 		s.guardianToken(w, r, &rec)
 	case r.URL.Path == "/api/v1/fpn/status" || r.URL.Path == "/api/v1/fpn/activate":
@@ -356,6 +366,68 @@ func (s *Server) serveControlPlane(w http.ResponseWriter, r *http.Request) {
 		rec.Note = "unexpected control-plane request (not served)"
 		writeJSON(w, 404, map[string]string{"error": "fakemozilla: no such endpoint"}, nil)
 	}
+}
+
+// hawkID returns the fingerprint of the Hawk id of a session-signed call
+// ("" = not Hawk). The fake cannot check the MAC (it does not know the
+// session's key); it keys session state on the id, never on a token value.
+func hawkID(r *http.Request) string {
+	a := r.Header.Get("Authorization")
+	if !strings.HasPrefix(a, "Hawk ") {
+		return ""
+	}
+	i := strings.Index(a, `id="`)
+	if i < 0 {
+		return ""
+	}
+	rest := a[i+4:]
+	j := strings.IndexByte(rest, '"')
+	if j <= 0 {
+		return ""
+	}
+	return Fingerprint(rest[:j])
+}
+
+func (s *Server) sessionGone(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ended[id]
+}
+
+func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request, rec *Record) {
+	id := hawkID(r)
+	rec.TokenFP = id
+	if id == "" || s.SessionInvalid.Load() || s.sessionGone(id) {
+		rec.Status = 401
+		writeJSON(w, 401, map[string]any{"code": 401, "errno": 110, "message": "Invalid authentication token"}, nil)
+		return
+	}
+	verified := s.SessionUnverified.Add(-1) < 0
+	if verified {
+		s.SessionUnverified.Store(0)
+	}
+	rec.Status = 200
+	rec.Note = fmt.Sprintf("session status verified=%v", verified)
+	writeJSON(w, 200, map[string]any{"email": "mock-user@fakemozilla.invalid", "verified": verified, "sessionVerified": verified, "emailVerified": true}, nil)
+}
+
+func (s *Server) sessionDestroy(w http.ResponseWriter, r *http.Request, rec *Record) {
+	id := hawkID(r)
+	rec.TokenFP = id
+	if id == "" || s.SessionInvalid.Load() || s.sessionGone(id) {
+		rec.Status = 401
+		writeJSON(w, 401, map[string]any{"code": 401, "errno": 110, "message": "Invalid authentication token"}, nil)
+		return
+	}
+	s.mu.Lock()
+	if s.ended == nil {
+		s.ended = map[string]bool{}
+	}
+	s.ended[id] = true
+	s.mu.Unlock()
+	rec.Status = 200
+	rec.Note = "session destroyed"
+	writeJSON(w, 200, map[string]any{}, nil)
 }
 
 func (s *Server) bearerOK(r *http.Request, rec *Record) bool {
@@ -418,6 +490,11 @@ func (s *Server) oauth(w http.ResponseWriter, r *http.Request, rec *Record) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Hawk ") {
 			rec.Status = 401
 			writeJSON(w, 401, map[string]any{"errno": 110, "message": "missing hawk"}, nil)
+			return
+		}
+		if id := hawkID(r); s.SessionInvalid.Load() || s.sessionGone(id) {
+			rec.Status = 401
+			writeJSON(w, 401, map[string]any{"code": 401, "errno": 110, "message": "Invalid authentication token"}, nil)
 			return
 		}
 		nrt := s.SignIn()
@@ -619,7 +696,8 @@ func (s *Server) Snapshot() State {
 		return 0
 	}
 	st.Knobs = map[string]int64{"rotate": b(s.Rotate.Load()), "revoke": b(s.RevokeOnRotate.Load()), "access_ttl": s.AccessTTL.Load(),
-		"pass_ttl": s.PassTTL.Load(), "oauth_status": int64(s.OAuthStatus.Load()), "guardian_status": int64(s.GuardianStatus.Load()), "proxy_status": int64(s.ProxyStatus.Load())}
+		"pass_ttl": s.PassTTL.Load(), "oauth_status": int64(s.OAuthStatus.Load()), "guardian_status": int64(s.GuardianStatus.Load()), "proxy_status": int64(s.ProxyStatus.Load()),
+		"session_unverified": s.SessionUnverified.Load(), "session_invalid": b(s.SessionInvalid.Load())}
 	return st
 }
 
@@ -644,6 +722,10 @@ func (s *Server) SetKnob(name, value string) error {
 		s.GuardianStatus.Store(int32(v))
 	case "proxy_status":
 		s.ProxyStatus.Store(int32(v))
+	case "session_unverified":
+		s.SessionUnverified.Store(v)
+	case "session_invalid":
+		s.SessionInvalid.Store(v != 0)
 	default:
 		return errors.New("unknown knob " + name)
 	}

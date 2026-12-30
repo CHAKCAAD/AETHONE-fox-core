@@ -17,6 +17,8 @@
 //   @JvmStatic external fun nativeAckCredential(requestJson: String): String
 //   // core_api 2 revision 2.2 (capability "session_exchange"):
 //   @JvmStatic external fun nativeExchangeSession(requestJson: String): String
+//   // revision 2.3 draft (capability "session_end", M4.6.1, not released):
+//   @JvmStatic external fun nativeEndSession(requestJson: String): String
 // }
 
 //go:build android || foxjni
@@ -101,6 +103,17 @@ Java_com_chakcaad_aethone_fox_FoxNative_nativeExchangeSession(JNIEnv *env, jclas
     const char *c = (*env)->GetStringUTFChars(env, req, NULL);
     if (c == NULL) return NULL; /* OutOfMemoryError already pending */
     char *res = FoxExchangeSession((char *)c);
+    (*env)->ReleaseStringUTFChars(env, req, c);
+    return take(env, res);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_chakcaad_aethone_fox_FoxNative_nativeEndSession(JNIEnv *env, jclass clazz, jstring req) {
+    (void)clazz;
+    if (req == NULL) return take(env, FoxEndSession(NULL));
+    const char *c = (*env)->GetStringUTFChars(env, req, NULL);
+    if (c == NULL) return NULL; /* OutOfMemoryError already pending */
+    char *res = FoxEndSession((char *)c);
     (*env)->ReleaseStringUTFChars(env, req, c);
     return take(env, res);
 }

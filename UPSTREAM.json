@@ -50,8 +50,8 @@
     {
       "path": "aethonebridge/session.go",
       "status": "added",
-      "local_sha256": "aa15e3904fd5261070e3f341a45e4a21c4cf09845cf20e3f7f99310a464ba24b",
-      "reason": "AETHONE M4.6 (CORE-API-2 rev. 2.2, session_exchange): exports the vendored fxa package's existing SessionVerified/DestroySession/OAuthToken/Errno/HTTPStatus to the host for the decoupled browser-sign-in exchange, plus ConfigureControlPlane (resolver settings without an engine). No vendored file changed."
+      "local_sha256": "41ae8437ba602654da5ee56eddf7f8f518f8150a357459f313f042e5c09b52a1",
+      "reason": "AETHONE M4.6 (CORE-API-2 rev. 2.2, session_exchange): exports the vendored fxa package's existing SessionVerified/DestroySession/OAuthToken/Errno/HTTPStatus to the host for the decoupled browser-sign-in exchange, plus ConfigureControlPlane (resolver settings without an engine). No vendored file changed. M4.6.1 (rev. 2.3 draft, local): SessionConfirmedAccount wrapper over the added fxa.SessionAccount."
     },
     {
       "path": "go.mod",
@@ -271,6 +271,12 @@
       "upstream_path": "core/internal/firefoxtls/firefoxtls.go",
       "upstream_sha256": "b7c11dbf753de29929ab0f151693792f0815786cb08ab84e3026b2dbec17f675",
       "local_sha256": "b7c11dbf753de29929ab0f151693792f0815786cb08ab84e3026b2dbec17f675"
+    },
+    {
+      "path": "internal/fxa/aethone_session_account.go",
+      "status": "added",
+      "local_sha256": "f7dcba7ccec31e00971dbbaf3c3438bc6cbb0941d9c1a5db3b8f32516eae2890",
+      "reason": "AETHONE M4.6.1 (CORE-API-2 rev. 2.3 draft, local branch): SessionAccount = the same /recovery_email/status request as the vendored SessionVerified, also returning the account email FxA reports, so the app binds the sign-in to FxA's answer instead of the page's claim. Uses only the package's existing helpers; no vendored file changed."
     },
     {
       "path": "internal/fxa/challenge.go",
