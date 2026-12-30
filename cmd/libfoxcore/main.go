@@ -85,6 +85,19 @@ func FoxExchangeSession(req *C.char) *C.char {
 	return C.CString(host.JSON(host.ExchangeSession([]byte(C.GoString(req)))))
 }
 
+// FoxEndSession (rev. 2.3 draft, capability "session_end", M4.6.1 local
+// branch, NOT released) ends an FxA session token at FxA: the second phase
+// of the two-phase sign-in, after the app's vault commit + ACK. Bounded
+// (10 s). Never returns a secret.
+//
+//export FoxEndSession
+func FoxEndSession(req *C.char) *C.char {
+	if req == nil {
+		return C.CString(`{"ok":false,"error":"nil request","error_code":"E_CONFIG"}`)
+	}
+	return C.CString(host.JSON(host.EndSession([]byte(C.GoString(req)))))
+}
+
 //export FoxFree
 func FoxFree(p *C.char) { C.free(unsafe.Pointer(p)) }
 

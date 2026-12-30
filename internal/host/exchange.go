@@ -22,6 +22,8 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -33,7 +35,14 @@ import (
 // CapSessionExchange is the capability string of CORE-API-2 §10.
 const CapSessionExchange = "session_exchange"
 
-func init() { Capabilities = append(Capabilities, CapSessionExchange) }
+// CapSessionEnd (rev. 2.3 draft, M4.6.1, local branch only — NOT released):
+// FoxExchangeSession reports `account_email` and is idempotent per session
+// token, and FoxEndSession ends the session as a separate step, so the app
+// can keep the session alive until its vault commit + ACK (two-phase
+// sign-in: a :fox death before the ACK no longer costs a new sign-in).
+const CapSessionEnd = "session_end"
+
+func init() { Capabilities = append(Capabilities, CapSessionExchange, CapSessionEnd) }
 
 // Exchange details (CORE-API-2 §10.5).
 const (
@@ -52,7 +61,7 @@ const (
 // Seams replaced by tests.
 var (
 	exchangePoll      = 3 * time.Second
-	sessionConfirmed  = bridge.SessionConfirmed
+	sessionConfirmed  = bridge.SessionConfirmedAccount
 	exchangeSession   = bridge.ExchangeSession
 	endSession        = bridge.EndSession
 	configureControlP = bridge.ConfigureControlPlane
@@ -83,6 +92,17 @@ type ExchangeReply struct {
 	Verified         bool   `json:"verified"`
 	SessionDestroyed bool   `json:"session_destroyed"`
 	Checks           int    `json:"checks"`
+	// rev. 2.3 draft: the email FxA itself reported for the session's
+	// account (not the page's claim). Personal data, not a secret.
+	AccountEmail string `json:"account_email,omitempty"`
+	// rev. 2.3 draft: this instance already exchanged this session; no
+	// request was sent, the reply names the gen it produced then.
+	AlreadyExchanged bool `json:"already_exchanged,omitempty"`
+}
+
+func sessionFP(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
 }
 
 var (
@@ -148,6 +168,17 @@ func ExchangeSession(raw []byte) ExchangeReply {
 		mu.Unlock()
 		return exchangeReply(ESTATE, DetailBusy, errors.New("exchange: a start, a session or another exchange is in progress"), false, false, 0, secrets)
 	}
+	fp := sessionFP(req.SessionToken)
+	credMu.Lock()
+	again := cs.exchangedFP == fp && cs.exchangedGen > 0 && cs.gen >= cs.exchangedGen && cs.token != ""
+	email := cs.exchangedEmail
+	credMu.Unlock()
+	if again {
+		mu.Unlock()
+		r := exchangeReply("", "", nil, true, false, 0, secrets)
+		r.AccountEmail, r.AlreadyExchanged = email, true
+		return r
+	}
 	wait := time.Duration(req.WaitMS) * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), wait+exchangeEndBudget+time.Minute)
 	exchanging, exchangeCancel = true, cancel
@@ -176,9 +207,13 @@ func ExchangeSession(raw []byte) ExchangeReply {
 	// 1. Wait (bounded) until FxA reports the session confirmed.
 	deadline := time.Now().Add(wait)
 	checks := 0
+	accountEmail := ""
 	for {
 		checks++
-		ok, err := sessionConfirmed(ctx, req.SessionToken)
+		ok, em, err := sessionConfirmed(ctx, req.SessionToken)
+		if err == nil {
+			accountEmail = em
+		}
 		if r, c := cancelled(err); c {
 			r.Checks = checks
 			return r
@@ -243,6 +278,7 @@ func ExchangeSession(raw []byte) ExchangeReply {
 	credMu.Lock()
 	cs.addSecretsLocked(cred.Secrets()...)
 	cs.setNewestLocked(cred.RefreshToken)
+	cs.exchangedFP, cs.exchangedGen, cs.exchangedEmail = fp, cs.gen, accountEmail
 	credMu.Unlock()
 
 	// 4. End the session at FxA (best effort; the refresh token stays valid).
@@ -252,7 +288,77 @@ func ExchangeSession(raw []byte) ExchangeReply {
 		destroyed = endSession(ectx, req.SessionToken) == nil
 		ecancel()
 	}
-	return exchangeReply("", "", nil, true, destroyed, checks, secrets)
+	if destroyed {
+		credMu.Lock()
+		if cs.exchangedFP == fp {
+			cs.exchangedFP = "" // the session is gone: a repeat must ask FxA (session_invalid)
+		}
+		credMu.Unlock()
+	}
+	r := exchangeReply("", "", nil, true, destroyed, checks, secrets)
+	r.AccountEmail = accountEmail
+	return r
+}
+
+// EndSessionRequest is FoxEndSession's input (rev. 2.3 draft). Unknown fields → E_CONFIG.
+type EndSessionRequest struct {
+	SessionToken string `json:"session_token"`
+}
+
+// EndSessionReply never contains a secret.
+type EndSessionReply struct {
+	OK               bool   `json:"ok"`
+	Error            string `json:"error,omitempty"`
+	ErrorCode        string `json:"error_code,omitempty"`
+	Detail           string `json:"detail,omitempty"`
+	Instance         string `json:"instance"`
+	SessionDestroyed bool   `json:"session_destroyed"`
+}
+
+// EndSession ends an FxA session token at FxA (POST /v1/session/destroy,
+// bounded to 10 s). Second phase of the two-phase sign-in (rev. 2.3 draft):
+// the app calls it after its vault commit and ACK of the exchanged token
+// (or to abandon a sign-in). Refused with E_STATE/busy while an exchange
+// runs (Stop cancels that first). Starts nothing; the held credential is
+// untouched. A failure is reported, never retried here.
+func EndSession(raw []byte) EndSessionReply {
+	var req EndSessionRequest
+	credMu.Lock()
+	inst := cs.instance
+	credMu.Unlock()
+	fail := func(code, detail string, err error, secrets ...string) EndSessionReply {
+		credMu.Lock()
+		sec := append(append([]string(nil), cs.secrets...), secrets...)
+		credMu.Unlock()
+		return EndSessionReply{OK: false, ErrorCode: code, Detail: detail, Error: redact(err.Error(), sec...), Instance: inst}
+	}
+	if err := decodeStrict(raw, &req); err != nil {
+		return fail(ECONFIG, "", fmt.Errorf("end session: %w", err))
+	}
+	if !sessionTokenRE.MatchString(req.SessionToken) {
+		return fail(ECONFIG, "", errors.New("end session: session_token must be 64 lowercase hex characters"), req.SessionToken)
+	}
+	mu.Lock()
+	busy := exchanging
+	mu.Unlock()
+	if busy {
+		return fail(ESTATE, DetailBusy, errors.New("end session: an exchange is in progress"), req.SessionToken)
+	}
+	credMu.Lock()
+	cs.addSecretsLocked(req.SessionToken)
+	credMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), exchangeEndBudget)
+	defer cancel()
+	if err := endSession(ctx, req.SessionToken); err != nil {
+		code, detail := classifyExchange(err)
+		return fail(code, detail, fmt.Errorf("end session: %w", err), req.SessionToken)
+	}
+	credMu.Lock()
+	if cs.exchangedFP == sessionFP(req.SessionToken) {
+		cs.exchangedFP = ""
+	}
+	credMu.Unlock()
+	return EndSessionReply{OK: true, Instance: inst, SessionDestroyed: true}
 }
 
 // cancelExchange is called by Stop with mu held.

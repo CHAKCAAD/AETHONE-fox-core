@@ -228,3 +228,70 @@ func contains(xs []string, x string) bool {
 	}
 	return false
 }
+
+// TestHarnessTwoPhaseSignInExchange (M4.6.1, rev. 2.3 draft): the browser
+// sign-in exchange through the real host, the harness transport and real
+// loopback HTTPS sockets to fakemozilla. Two-phase: exchange with
+// destroy_session:false → TAKE → ACK → FoxEndSession. Records prove the
+// exact request set: status ×2 (one unverified), one fxa-credentials grant,
+// one session destroy — all addressed to Mozilla's FxA hosts by the core,
+// all answered by the fake; nothing unexpected; no secret in any reply.
+func TestHarnessTwoPhaseSignInExchange(t *testing.T) {
+	s, ca := startFake(t)
+	if err := Install(ca, s.CPAddr()); err != nil {
+		t.Fatal(err)
+	}
+	s.SessionUnverified.Store(1)
+	session := strings.Repeat("ab", 32) // made-up 64-hex session token
+	req := fmt.Sprintf(`{"session_token":%q,"wait_ms":10000,"destroy_session":false,"dns":["https://127.0.0.1:9/dns-query"]}`, session)
+	var before int64
+	if c := host.CurrentStatus().Credential; c != nil {
+		before = c.Gen // earlier tests in this process may have held tokens
+	}
+	r := host.ExchangeSession([]byte(req))
+	js := host.JSON(r)
+	if !r.OK || !r.Verified || r.SessionDestroyed || r.Gen != before+1 || !r.Unacked || r.AccountEmail != "mock-user@fakemozilla.invalid" {
+		t.Fatalf("exchange: %s", js)
+	}
+	if strings.Contains(js, session) {
+		t.Fatal("exchange reply leaks the session token")
+	}
+	tk := host.TakeCredential()
+	if !tk.OK || tk.Instance != r.Instance || tk.Gen != r.Gen || fakemozilla.Fingerprint(tk.RefreshToken) != s.Snapshot().LatestFP {
+		t.Fatalf("take: ok=%v gen=%d", tk.OK, tk.Gen)
+	}
+	if a := host.AckCredential([]byte(fmt.Sprintf(`{"instance":%q,"gen":%d}`, tk.Instance, tk.Gen))); !a.OK || a.Unacked {
+		t.Fatalf("ack: %+v", a)
+	}
+	e := host.EndSession([]byte(fmt.Sprintf(`{"session_token":%q}`, session)))
+	if ej := host.JSON(e); !e.OK || !e.SessionDestroyed || strings.Contains(ej, session) {
+		t.Fatalf("end: %s", ej)
+	}
+	// a second exchange of the ended session: refused by the fake, no grant
+	if r2 := host.ExchangeSession([]byte(req)); r2.OK || r2.Detail != host.DetailSessionInvalid {
+		t.Fatalf("exchange after end: %s", host.JSON(r2))
+	}
+	st := s.Snapshot()
+	count := map[string]int{}
+	for _, rec := range st.Records {
+		k := rec.Method + " " + rec.OriginalHost + rec.Path
+		if rec.GrantType != "" {
+			k += " grant=" + rec.GrantType
+		}
+		count[k]++
+		t.Logf("E-ENDPOINT %s status=%d %s", k, rec.Status, rec.Note)
+	}
+	want := map[string]int{
+		"GET api.accounts.firefox.com/v1/recovery_email/status":              3, // unverified, verified, after-end (401)
+		"POST api.accounts.firefox.com/v1/oauth/token grant=fxa-credentials": 1,
+		"POST api.accounts.firefox.com/v1/session/destroy":                   1,
+	}
+	for k, n := range want {
+		if count[k] != n {
+			t.Errorf("%s: got %d want %d (all: %v)", k, count[k], n, count)
+		}
+	}
+	if len(count) != len(want) || st.Unexpected != 0 || st.SignIns != 1 {
+		t.Fatalf("request set: %v unexpected=%d signins=%d", count, st.Unexpected, st.SignIns)
+	}
+}

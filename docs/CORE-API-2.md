@@ -453,3 +453,39 @@ Errors add `error` (redacted), `error_code`, `detail`.
   doc §5).
 * Real FxA behaviour of every step is NOT TESTED (no Mozilla traffic by rule);
   only the offline fixture exercised it.
+
+## 11. Two-phase sign-in — capability `session_end` (revision 2.3 DRAFT, M4.6.1)
+
+> Status: **local branch `m4.6.1-auth` only.** Not pushed, not released, not
+> in any attested build. The app's release lock still pins
+> v0.2.0-guardian.1 (rev 2.1, neither `session_exchange` nor `session_end`).
+> Additive: still `core_api 2`.
+
+### 11.1 Why
+§10.6 left a loss window: the exchange destroyed the FxA session right after
+the grant, so a `:fox` death between the grant and the app's ACK lost the
+refresh token **and** the session — the person had to sign in again. With
+the session kept alive until the app has the token durably, the app can
+simply exchange the same session again in the new `:fox` process.
+
+### 11.2 Changes
+| What | Rule |
+|---|---|
+| `FoxExchangeSession` reply `account_email` | the email FxA's own `/recovery_email/status` answer names for the session's account (same single request as before; `internal/fxa/aethone_session_account.go`, added). Personal data, not a secret. The app binds the sign-in to it instead of to the page's claim. |
+| `FoxExchangeSession` idempotent | a repeat for a session this instance already exchanged (session token sha256 kept in memory, not the token), while its refresh token is still held, answers `ok` with the same `instance`/`gen` and `already_exchanged:true` **without any request** |
+| `FoxEndSession(req)` (new export, JNI `nativeEndSession`) | `{"session_token":"<64 hex>"}` → `POST /v1/session/destroy`, bounded 10 s. `E_STATE`/`busy` while an exchange runs; FxA refusal → `E_AUTH`/`session_invalid`; network → `E_UPSTREAM`. Never touches the held credential; never returns a secret. |
+| capability `session_end` | advertised in every Status |
+
+### 11.3 App protocol (two-phase)
+1. `FoxExchangeSession{..., "destroy_session": false}`.
+2. TAKE → the TAKE's `(instance, gen)` must equal the exchange reply's → vault commit → ACK.
+3. `FoxEndSession{session_token}`; then forget the session token.
+4. `:fox` died before 2 finished (ACK `instance_mismatch`, TAKE `E_STATE`, or the binder died): repeat 1 with the same session token on the new process. The main process holds the session token only in memory; if the **main** process dies too, the session stays alive at FxA (visible in the account's connected services) until it expires — the person signs in again.
+5. Abandon (user cancelled after a grant): TAKE → ACK `drop:true` → `FoxEndSession`. The refresh token issued by that grant cannot be revoked by the core (no revoke call exists in the core); it stays valid at FxA unused. Residual, documented.
+
+### 11.4 Tests
+`internal/host/exchange2pc_test.go` (offline fixture, 7 tests) and
+`internal/harness/harness_test.go` `TestHarnessTwoPhaseSignInExchange`
+(real loopback HTTPS to `fakemozilla` through the harness transport; request
+set recorded: status ×3, fxa-credentials grant ×1, session destroy ×1,
+unexpected 0). Real FxA behaviour: NOT TESTED (no Mozilla traffic by rule).
